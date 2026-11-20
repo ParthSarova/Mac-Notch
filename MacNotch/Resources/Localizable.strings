@@ -1,0 +1,94 @@
+/* Localizable.strings — English (Base) */
+
+/* General */
+"app.name" = "Mac Notch";
+"ok" = "OK";
+"cancel" = "Cancel";
+"close" = "Close";
+"save" = "Save";
+"clear" = "Clear";
+
+/* Tabs */
+"tab.music" = "Music";
+"tab.clipboard" = "Clipboard";
+"tab.shelf" = "Shelf";
+"tab.timers" = "Timers";
+"tab.calendar" = "Calendar";
+"tab.system" = "System";
+"tab.notes" = "Notes";
+"tab.weather" = "Weather";
+"tab.github" = "GitHub";
+"tab.camera" = "Camera";
+"tab.launcher" = "Launcher";
+"tab.settings" = "Settings";
+
+/* Music */
+"music.not_playing" = "Not Playing";
+"music.previous" = "Previous track";
+"music.play" = "Play";
+"music.pause" = "Pause";
+"music.next" = "Next track";
+"music.output" = "Audio Output";
+
+/* Clipboard */
+"clipboard.empty" = "No clipboard history yet";
+"clipboard.search" = "Search clipboard…";
+"clipboard.clear" = "Clear";
+"clipboard.clear_confirm" = "Clear clipboard history?";
+"clipboard.clear_message" = "Pinned items will not be deleted.";
+"clipboard.pin" = "Pin";
+"clipboard.unpin" = "Unpin";
+"clipboard.paste" = "Tap to paste";
+
+/* Shelf */
+"shelf.empty" = "Your shelf is empty";
+"shelf.drop" = "Drop files here";
+
+/* Timers */
+"timer.countdown" = "Countdown";
+"timer.stopwatch" = "Stopwatch";
+"timer.pomodoro" = "Pomodoro";
+"timer.focus" = "Focus";
+"timer.break" = "Break";
+"timer.done_title" = "Timer Done!";
+"timer.done_body" = "Your countdown finished.";
+
+/* Calendar */
+"calendar.no_events" = "No events today";
+"calendar.join" = "Join";
+"calendar.next" = "Next:";
+"calendar.permission_title" = "Calendar Access";
+"calendar.permission_message" = "Mac Notch needs Calendar access to show your agenda.";
+
+/* Notes */
+"notes.placeholder" = "Type a quick note…";
+"notes.save" = "Save to Notes";
+"notes.saved" = "Saved to Notes ✓";
+"notes.save_failed" = "Save failed — check Notes permission";
+
+/* Weather */
+"weather.powered_by" = "Powered by Open-Meteo.com — open-source, no API key, no tracking.";
+"weather.loading" = "Loading weather…";
+
+/* System */
+"system.cpu" = "CPU";
+"system.ram" = "RAM";
+"system.battery" = "Battery";
+"system.charging" = "Charging";
+"system.on_battery" = "On Battery";
+"system.volume" = "Volume";
+"system.keep_awake" = "Keep Awake";
+"system.volumes" = "Volumes";
+"system.eject" = "Eject";
+
+/* Permissions */
+"permission.denied" = "Permission Denied";
+"permission.open_settings" = "Open System Settings";
+"permission.grant" = "Grant Access";
+
+/* Settings */
+"settings.general" = "General";
+"settings.features" = "Features";
+"settings.appearance" = "Appearance";
+"settings.permissions" = "Permissions";
+"settings.about" = "About";

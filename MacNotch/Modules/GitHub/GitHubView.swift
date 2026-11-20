@@ -1,0 +1,292 @@
+// GitHubView.swift
+// PR status via GitHub REST API (public, documented).
+// Requires a user-provided PAT, stored in macOS Keychain.
+
+import SwiftUI
+
+// MARK: - GitHubService
+
+@MainActor
+final class GitHubService: ObservableObject {
+    static let shared = GitHubService()
+
+    @Published var pullRequests: [GitHubPR] = []
+    @Published var isLoading = false
+    @Published var errorMessage: String?
+
+    private init() {}
+
+    func fetch() async {
+        let token = AppState.shared.githubToken
+        let repos = AppState.shared.githubRepos
+        guard !token.isEmpty, !repos.isEmpty else {
+            errorMessage = "Configure a GitHub token and repos in Settings."
+            return
+        }
+
+        isLoading = true
+        errorMessage = nil
+        var allPRs: [GitHubPR] = []
+
+        for repo in repos {
+            guard isValidRepository(repo) else {
+                errorMessage = "Invalid repository name. Use owner/repo."
+                continue
+            }
+            let urlStr = "https://api.github.com/repos/\(repo)/pulls?state=open&per_page=10"
+            guard let url = URL(string: urlStr) else { continue }
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 15
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+
+            do {
+                let (data, response) = try await URLSession.shared.data(for: req)
+                guard let response = response as? HTTPURLResponse,
+                      response.url?.host == "api.github.com",
+                      (200..<300).contains(response.statusCode) else {
+                    errorMessage = "GitHub returned an unexpected response for \(repo)."
+                    continue
+                }
+                let prs = try JSONDecoder().decode([GitHubPR].self, from: data)
+                allPRs += prs.map { var pr = $0; pr.repoName = repo; return pr }
+            } catch {
+                errorMessage = "Failed to fetch \(repo): \(error.localizedDescription)"
+            }
+        }
+
+        pullRequests = allPRs.sorted { $0.updatedAt > $1.updatedAt }
+        isLoading = false
+    }
+
+    private func isValidRepository(_ value: String) -> Bool {
+        let parts = value.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2 else { return false }
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")
+        return parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 100 &&
+            part.first.map { $0.isLetter || $0.isNumber } == true &&
+            part.unicodeScalars.allSatisfy { allowed.contains($0) }
+        }
+    }
+}
+
+struct GitHubPR: Codable, Identifiable {
+    let id: Int
+    let number: Int
+    let title: String
+    let htmlUrl: String
+    let updatedAt: Date
+    let user: GitHubUser
+    var repoName: String = ""
+    var isDraft: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case id, number, title
+        case htmlUrl = "html_url"
+        case updatedAt = "updated_at"
+        case user
+        case isDraft = "draft"
+    }
+}
+
+struct GitHubUser: Codable {
+    let login: String
+    let avatarUrl: String
+    enum CodingKeys: String, CodingKey {
+        case login
+        case avatarUrl = "avatar_url"
+    }
+}
+
+// MARK: - GitHubView
+
+struct GitHubView: View {
+    @StateObject private var service = GitHubService.shared
+    @EnvironmentObject var appState: AppState
+    @State private var showConfig = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .foregroundStyle(.white.opacity(0.6))
+                Text("Pull Requests")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    Task { await service.fetch() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    showConfig.toggle()
+                } label: {
+                    Image(systemName: "gear")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showConfig) {
+                    GitHubConfigView()
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+
+            if !appState.githubEnabled {
+                Spacer()
+                Text("Enable GitHub in Settings to track PRs.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.4))
+                Spacer()
+            } else if service.isLoading {
+                Spacer()
+                ProgressView("Fetching PRs…").foregroundStyle(.white.opacity(0.6))
+                Spacer()
+            } else if let err = service.errorMessage {
+                Spacer()
+                Text(err).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                    .multilineTextAlignment(.center).padding(.horizontal, 20)
+                Spacer()
+            } else if service.pullRequests.isEmpty {
+                Spacer()
+                VStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 32)).foregroundStyle(.green.opacity(0.5))
+                    Text("No open PRs").font(.system(size: 13)).foregroundStyle(.white.opacity(0.4))
+                }
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        ForEach(service.pullRequests) { pr in
+                            PRRow(pr: pr)
+                        }
+                    }
+                    .padding(10)
+                }
+            }
+        }
+        .onAppear {
+            if appState.githubEnabled { Task { await service.fetch() } }
+        }
+    }
+}
+
+struct PRRow: View {
+    let pr: GitHubPR
+    @State private var isHovered = false
+
+    var body: some View {
+        Button {
+            if let url = URL(string: pr.htmlUrl) { NSWorkspace.shared.open(url) }
+        } label: {
+            HStack(spacing: 8) {
+                // PR number
+                Text("#\(pr.number)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.4))
+                    .frame(width: 36, alignment: .trailing)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        if pr.isDraft {
+                            Text("Draft").font(.system(size: 9)).foregroundStyle(.white.opacity(0.4))
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(Capsule().fill(Color.white.opacity(0.1)))
+                        }
+                        Text(pr.title)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    HStack(spacing: 4) {
+                        Text(pr.repoName).font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
+                        Text("·").foregroundStyle(.white.opacity(0.2))
+                        Text("@\(pr.user.login)").font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
+                    }
+                }
+
+                Spacer()
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.white.opacity(0.3))
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct GitHubConfigView: View {
+    @EnvironmentObject var appState: AppState
+    @State private var tokenInput = ""
+    @State private var repoInput = ""
+    @State private var saveError: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("GitHub Configuration")
+                .font(.system(size: 13, weight: .semibold))
+                .padding(.top, 12)
+
+            Text("Personal Access Token (read:org + repo scopes)")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            SecureField("ghp_…", text: $tokenInput)
+                .textFieldStyle(.roundedBorder)
+                .onAppear { tokenInput = appState.githubToken }
+
+            Text("Repositories (one per line: owner/repo)")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            TextEditor(text: $repoInput)
+                .font(.system(size: 12))
+                .frame(height: 80)
+                .border(Color.secondary.opacity(0.3))
+                .onAppear { repoInput = appState.githubRepos.joined(separator: "\n") }
+
+            Text("Token is stored in your macOS Keychain and sent only to api.github.com when you fetch PRs.")
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            if let message = saveError ?? appState.githubTokenStorageError {
+                Text(message)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.red)
+            }
+
+            Button("Save") {
+                let token = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard appState.storeGitHubToken(token) else {
+                    saveError = appState.githubTokenStorageError
+                    return
+                }
+                appState.githubRepos = repoInput.components(separatedBy: "\n")
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .filter { !$0.isEmpty }
+                appState.save()
+                saveError = nil
+                Task { await GitHubService.shared.fetch() }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 16)
+        .frame(width: 280)
+    }
+}

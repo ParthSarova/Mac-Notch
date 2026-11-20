@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mac Notch</string>
+	<key>CFBundleExecutable</key>
+	<string>MacNotch</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.macnotch.app</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>MacNotch</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<false/>
+	<key>NSCameraUsageDescription</key>
+	<string>Mac Notch uses the camera for the built-in mirror view. The camera is only active when you open the Camera tab and never recorded or transmitted.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mac Notch uses microphone access only when you enable an audio input feature.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Mac Notch reads your calendar events to show today's agenda. No data leaves your device.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Mac Notch reads your calendar events to show today's agenda. No data leaves your device.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Mac Notch reads and creates reminders to power the to-do view. No data leaves your device.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Mac Notch reads and creates reminders to power the to-do view. No data leaves your device.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>Mac Notch uses your location to fetch local weather from Open-Meteo. Your location is never stored or transmitted beyond the weather request.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Mac Notch uses your location once to fetch local weather from Open-Meteo. Your location is never stored or transmitted beyond the weather request.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Mac Notch uses Apple Events to read media information, control playback, and check for active meeting pages in supported browsers so it can show the call timer.</string>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2024 Mac Notch Contributors. MIT License.</string>
+	<key>NSMainNibFile</key>
+	<string></string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+</dict>
+</plist>

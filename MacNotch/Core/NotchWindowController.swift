@@ -1,0 +1,496 @@
+// NotchWindowController.swift
+// Manages the transparent Dynamic Island window.
+// Uses level NSWindow.Level.screenSaver so it floats above standard content and menu bar.
+
+import AppKit
+import SwiftUI
+import Combine
+
+final class NotchWindowController: NSWindowController {
+
+    private var outsideClickMonitor: Any?
+    private var geometrySyncWorkItem: DispatchWorkItem?
+    private var expandedLayoutCancellable: AnyCancellable?
+    private var isFrameAnimationRunning = false
+    private var pendingFrame: NSRect?
+    private var pendingFrameDuration: Double?
+
+    // MARK: - Init
+    init() {
+        let screen = NotchDetector.targetScreen()
+        let collapsed = Self.collapsedFrame(screen: screen)
+
+        let window = NotchWindow(
+            contentRect: collapsed,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        window.level = .screenSaver
+        // This panel is a system-style overlay. It must follow the user across
+        // Spaces, Stage Manager groups, and full-screen app Spaces instead of
+        // behaving like a stationary desktop window.
+        window.collectionBehavior = [
+            .canJoinAllSpaces,
+            .canJoinAllApplications,
+            .ignoresCycle,
+            .fullScreenAuxiliary
+        ]
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = !NotchDetector.hasPhysicalNotch()
+        window.ignoresMouseEvents = false
+        window.acceptsMouseMovedEvents = true
+
+        super.init(window: window)
+
+        let contentView = NotchView()
+            .environmentObject(AppState.shared)
+        // Keep the host below a plain AppKit content view. SwiftUI must not
+        // negotiate or animate this window's size; the window controller owns it.
+        window.contentView = WindowContentHost.container(
+            for: contentView,
+            size: collapsed.size,
+            clipToNotchShape: true
+        )
+
+        expandedLayoutCancellable = AppState.shared.$activeTab
+            .combineLatest(AppState.shared.$expandedHeight)
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.resizeExpandedWindowForCurrentContent()
+            }
+
+        // Listen for screen changes to keep centered
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+
+        // Dismiss when clicking anywhere outside the panel
+        setupOutsideClickMonitor()
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init()") }
+
+    deinit {
+        geometrySyncWorkItem?.cancel()
+        if let monitor = outsideClickMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: - Expand / Collapse
+    func expand() {
+        guard window != nil, !AppState.shared.isExpanded else { return }
+        let screen = NotchDetector.targetScreen()
+        let appState = AppState.shared
+        let expanded = Self.expandedFrame(width: appState.expandedWidth,
+                                          height: Self.expandedHeight(for: appState),
+                                          screen: screen)
+        appState.isExpanded = true
+        animateFrame(to: expanded, duration: AnimationConstants.notchExpandDuration)
+    }
+
+    func collapse() {
+        guard window != nil, AppState.shared.isExpanded else { return }
+        let screen = NotchDetector.targetScreen()
+        let collapsed = Self.collapsedFrame(screen: screen)
+        AppState.shared.isExpanded = false
+        animateFrame(to: collapsed, duration: AnimationConstants.collapseDuration)
+    }
+
+    // MARK: - Outside Click Dismissal
+    private func setupOutsideClickMonitor() {
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            guard AppState.shared.isExpanded else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, AppState.shared.isExpanded,
+                      let currentWindow = self.window,
+                      !currentWindow.frame.contains(NSEvent.mouseLocation) else { return }
+                self.collapse()
+            }
+        }
+    }
+
+    // MARK: - Screen change
+    @objc private func screenChanged() {
+        geometrySyncWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.resynchronizeGeometry()
+        }
+        geometrySyncWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: workItem)
+    }
+
+    func resynchronizeGeometry() {
+        geometrySyncWorkItem?.cancel()
+        geometrySyncWorkItem = nil
+        let screen = NotchDetector.targetScreen()
+        let hasNotch = NotchDetector.hasPhysicalNotch(on: screen)
+        AppState.shared.hasPhysicalNotch = hasNotch
+        window?.hasShadow = !hasNotch
+        let frame = AppState.shared.isExpanded
+            ? Self.expandedFrame(width: AppState.shared.expandedWidth,
+                                 height: Self.expandedHeight(for: AppState.shared),
+                                 screen: screen)
+            : Self.collapsedFrame(screen: screen)
+        if isFrameAnimationRunning {
+            // Let the in-flight AppKit animation finish, then apply this newer
+            // display/sleep geometry as an immediate correction.
+            pendingFrame = frame
+            pendingFrameDuration = 0
+        } else {
+            window?.setFrame(frame, display: true)
+        }
+        if window?.isVisible == false {
+            window?.orderFrontRegardless()
+        }
+    }
+
+    // MARK: - Frame helpers
+    private static func collapsedFrame(screen: NSScreen) -> NSRect {
+        NotchDetector.collapsedFrame(screen: screen)
+    }
+
+    private static func expandedFrame(width: CGFloat, height: CGFloat, screen: NSScreen) -> NSRect {
+        NotchDetector.expandedFrame(width: width, height: height, screen: screen)
+    }
+
+    private static func expandedHeight(for appState: AppState) -> CGFloat {
+        // The timer view needs room for its configuration and controls. The
+        // weather tab also gets extra height so its refresh control stays below
+        // the physical notch without forcing the content to compress upward.
+        let timerMinimumHeight: CGFloat = 430
+        let weatherMinimumHeight: CGFloat = 390
+        let launcherMinimumHeight: CGFloat = 600
+        switch appState.activeTab {
+        case .timers:
+            return max(appState.expandedHeight, timerMinimumHeight)
+        case .weather:
+            return max(appState.expandedHeight, weatherMinimumHeight)
+        case .launcher:
+            return max(appState.expandedHeight, launcherMinimumHeight)
+        default:
+            return appState.expandedHeight
+        }
+    }
+
+    private func resizeExpandedWindowForCurrentContent() {
+        guard AppState.shared.isExpanded else { return }
+        let appState = AppState.shared
+        let screen = NotchDetector.targetScreen()
+        let frame = Self.expandedFrame(
+            width: appState.expandedWidth,
+            height: Self.expandedHeight(for: appState),
+            screen: screen
+        )
+        animateFrame(to: frame, duration: AnimationConstants.notchExpandDuration)
+    }
+
+    private func animateFrame(to frame: NSRect, duration: Double) {
+        guard let window else { return }
+        guard !isFrameAnimationRunning else {
+            // Coalesce rapid hover/click requests. Starting another NSWindow
+            // animator before the previous one completes can leave its stale
+            // completion handler fighting the new frame.
+            pendingFrame = frame
+            pendingFrameDuration = duration
+            return
+        }
+        guard !window.frame.equalTo(frame) else { return }
+
+        isFrameAnimationRunning = true
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().setFrame(frame, display: true)
+        }, completionHandler: { [weak self, weak window] in
+            guard let self, let window else { return }
+            window.setFrame(frame, display: true)
+            self.isFrameAnimationRunning = false
+
+            guard let nextFrame = self.pendingFrame else { return }
+            let nextDuration = self.pendingFrameDuration ?? 0
+            self.pendingFrame = nil
+            self.pendingFrameDuration = nil
+            guard !window.frame.equalTo(nextFrame) else { return }
+
+            if nextDuration > 0 {
+                self.animateFrame(to: nextFrame, duration: nextDuration)
+            } else {
+                window.setFrame(nextFrame, display: true)
+            }
+        })
+    }
+}
+
+// MARK: - NotchWindow (NSPanel subclass)
+final class NotchWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+}
+
+/// Passive visual layer for compact now playing. It passes mouse events to the app below.
+final class NowPlayingOverlayWindowController: NSWindowController {
+    private var stateCancellable: AnyCancellable?
+    private var showingIntro = false
+    private var visibilityGeneration = 0
+    private var geometrySyncWorkItem: DispatchWorkItem?
+
+    init() {
+        let screen = NotchDetector.targetScreen()
+        let frame = Self.activityFrame(screen: screen)
+        let panel = NSPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .screenSaver
+        panel.collectionBehavior = [
+            .canJoinAllSpaces,
+            .canJoinAllApplications,
+            .ignoresCycle,
+            .fullScreenAuxiliary
+        ]
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+
+        super.init(window: panel)
+        let activityView = NowPlayingActivityView().environmentObject(AppState.shared)
+        panel.contentView = WindowContentHost.container(for: activityView, size: frame.size)
+
+        stateCancellable = Publishers.CombineLatest4(
+            MediaRemoteService.shared.$trackTitle,
+            MediaRemoteService.shared.$isPlaying,
+            AppState.shared.$isExpanded,
+            AppState.shared.$isShowingStartupIntro
+        )
+        .combineLatest(CallActivityService.shared.$isCallActive)
+        .removeDuplicates {
+            $0.0.0 == $1.0.0 && $0.0.1 == $1.0.1 && $0.0.2 == $1.0.2 &&
+                $0.0.3 == $1.0.3 && $0.1 == $1.1
+        }
+        .sink { [weak self] activityState, isCallActive in
+            guard let self else { return }
+            let (trackTitle, isPlaying, isExpanded, isShowingIntro) = activityState
+            if isShowingIntro {
+                self.showIntro()
+            } else if (isCallActive || (trackTitle != nil && isPlaying)) && !isExpanded {
+                self.showActivity()
+            } else {
+                self.hideActivity()
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenChanged),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init()") }
+
+    deinit {
+        geometrySyncWorkItem?.cancel()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    private func showActivity() {
+        guard let panel = window else { return }
+        let screen = NotchDetector.targetScreen()
+        let frame = Self.activityFrame(screen: screen)
+        let shouldAnimate = !panel.isVisible || showingIntro || panel.alphaValue < 0.99
+        visibilityGeneration += 1
+        showingIntro = false
+        panel.setFrame(frame, display: true)
+        panel.alphaValue = shouldAnimate ? 0 : 1
+        panel.orderFrontRegardless()
+        if shouldAnimate {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.24
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func showIntro() {
+        guard let panel = window else { return }
+        let shouldAnimate = !panel.isVisible || !showingIntro || panel.alphaValue < 0.99
+        visibilityGeneration += 1
+        showingIntro = true
+        panel.setFrame(Self.introFrame(screen: NotchDetector.targetScreen()), display: true)
+        panel.alphaValue = shouldAnimate ? 0 : 1
+        panel.orderFrontRegardless()
+        if shouldAnimate {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.4
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().alphaValue = 1
+            }
+        }
+    }
+
+    @objc private func screenChanged() {
+        geometrySyncWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.resynchronizeGeometry()
+        }
+        geometrySyncWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: workItem)
+    }
+
+    func resynchronizeGeometry() {
+        geometrySyncWorkItem?.cancel()
+        geometrySyncWorkItem = nil
+        guard let panel = window else { return }
+        let screen = NotchDetector.targetScreen()
+        let frame = showingIntro ? Self.introFrame(screen: screen) : Self.activityFrame(screen: screen)
+        panel.setFrame(frame, display: true)
+        if AppState.shared.isShowingStartupIntro {
+            showIntro()
+        } else if CallActivityService.shared.isCallActive ||
+                    (MediaRemoteService.shared.trackTitle != nil && MediaRemoteService.shared.isPlaying),
+                  !AppState.shared.isExpanded {
+            showActivity()
+        } else {
+            hideActivity()
+        }
+    }
+
+    private func hideActivity() {
+        showingIntro = false
+        guard let panel = window, panel.isVisible else { return }
+        visibilityGeneration += 1
+        let generation = visibilityGeneration
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.42
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self,
+                      self.visibilityGeneration == generation,
+                      !AppState.shared.isShowingStartupIntro else { return }
+                let hasVisibleActivity = !AppState.shared.isExpanded &&
+                    (CallActivityService.shared.isCallActive ||
+                     (MediaRemoteService.shared.trackTitle != nil && MediaRemoteService.shared.isPlaying))
+                guard !hasVisibleActivity else { return }
+                panel.orderOut(nil)
+            }
+        }
+    }
+
+    private static func activityFrame(screen: NSScreen) -> NSRect {
+        let hasNotch = NotchDetector.hasPhysicalNotch(on: screen)
+        let notchWidth = NotchDetector.notchWidth(on: screen)
+        let width = hasNotch ? notchWidth + 100 : 280
+        let height: CGFloat = 34
+        let x = NotchDetector.centerX(on: screen) - width / 2
+        let y = screen.frame.maxY - height - (NotchDetector.hasPhysicalNotch(on: screen) ? 0 : 4)
+        return NSRect(x: round(x), y: round(y), width: width, height: height)
+    }
+
+    private static func introFrame(screen: NSScreen) -> NSRect {
+        let margin: CGFloat = 12
+        let width = min(480, max(160, screen.frame.width - margin * 2))
+        let height = min(180, max(120, screen.frame.height - margin * 2))
+        let proposedX = NotchDetector.centerX(on: screen) - width / 2
+        let x = min(max(proposedX, screen.frame.minX + margin), screen.frame.maxX - width - margin)
+        let topOffset = NotchDetector.hasPhysicalNotch(on: screen)
+            ? NotchDetector.notchHeight(on: screen) + margin
+            : margin
+        let y = max(screen.frame.minY + margin, screen.frame.maxY - topOffset - height)
+        return NSRect(x: round(x), y: round(y), width: width, height: height)
+    }
+
+}
+
+/// Clips the actual AppKit content surface to the same continuous corners as the notch.
+private final class NotchContentMaskView: NSView {
+    private var shapeCancellable: AnyCancellable?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        setCornerRadius(
+            expanded: AppState.shared.isExpanded,
+            hasPhysicalNotch: AppState.shared.hasPhysicalNotch,
+            animated: false
+        )
+
+        shapeCancellable = Publishers.CombineLatest(
+            AppState.shared.$isExpanded,
+            AppState.shared.$hasPhysicalNotch
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] expanded, hasPhysicalNotch in
+            self?.setCornerRadius(
+                expanded: expanded,
+                hasPhysicalNotch: hasPhysicalNotch,
+                animated: true
+            )
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    private func setCornerRadius(expanded: Bool, hasPhysicalNotch: Bool, animated: Bool) {
+        guard let layer else { return }
+        let targetRadius: CGFloat = expanded ? 48 : (hasPhysicalNotch ? 10 : 20)
+        let startRadius = layer.cornerRadius
+        guard abs(startRadius - targetRadius) > 0.1 else { return }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.cornerRadius = targetRadius
+        CATransaction.commit()
+
+        guard animated else { return }
+        let animation = CABasicAnimation(keyPath: "cornerRadius")
+        animation.fromValue = startRadius
+        animation.toValue = targetRadius
+        animation.duration = expanded ? AnimationConstants.notchExpandDuration : AnimationConstants.collapseDuration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(animation, forKey: "notchCornerRadius")
+    }
+}
+
+/// Embeds SwiftUI in a fixed AppKit container so `NSHostingView` cannot resize
+/// the window in response to changing SwiftUI ideal sizes during a display cycle.
+enum WindowContentHost {
+    static func container<Content: View>(
+        for rootView: Content,
+        size: CGSize,
+        ignoringSafeArea: Bool = true,
+        clipToNotchShape: Bool = false
+    ) -> NSView {
+        let frame = NSRect(origin: .zero, size: size)
+        let container: NSView = clipToNotchShape
+            ? NotchContentMaskView(frame: frame)
+            : NSView(frame: frame)
+        container.autoresizingMask = [.width, .height]
+
+        let hostingView = NSHostingView(rootView: rootView)
+        hostingView.sizingOptions = []
+        if ignoringSafeArea, #available(macOS 13.3, *) {
+            hostingView.safeAreaRegions = []
+        }
+        hostingView.frame = container.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        container.addSubview(hostingView)
+        return container
+    }
+}
