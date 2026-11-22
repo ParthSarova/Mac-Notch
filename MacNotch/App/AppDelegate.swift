@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         installWorkspaceLifecycleObservers()
+        Task { @MainActor in UpdateService.shared.start() }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
@@ -177,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         menu.addItem(keepAwakeItem)
         menu.addItem(.separator())
+        for item in updateMenuItems() { menu.addItem(item) }
+        menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Mac Notch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
 
         // Make all menu items use self as target
@@ -185,6 +188,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.menu = menu
         statusItem?.button?.performClick(nil)
         statusItem?.menu = nil  // Reset so next click shows menu fresh
+    }
+
+    private func updateMenuItems() -> [NSMenuItem] {
+        let updates = MainActor.assumeIsolated { UpdateService.shared }
+        let status = MainActor.assumeIsolated { updates.status }
+        func item(_ title: String, _ action: Selector?) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.isEnabled = action != nil
+            return item
+        }
+        switch status {
+        case .available(let newCommits):
+            let noun = newCommits == 1 ? "change" : "changes"
+            return [item("Install Update (\(newCommits) new \(noun))…", #selector(installUpdate))]
+        case .checking:
+            return [item("Checking for Updates…", nil)]
+        case .installing:
+            return [item("Installing Update…", nil)]
+        case .upToDate:
+            return [item("Mac Notch is up to date", nil), item("Check for Updates…", #selector(checkForUpdates))]
+        case .failed(let message):
+            let failure = item("Update check failed", nil)
+            failure.toolTip = message
+            return [failure, item("Check for Updates…", #selector(checkForUpdates)), item("Show Update Log", #selector(showUpdateLog))]
+        case .unsupported:
+            return [item("Updates: build with build_and_run.sh", nil)]
+        case .idle:
+            return [item("Check for Updates…", #selector(checkForUpdates))]
+        }
+    }
+
+    @MainActor @objc private func checkForUpdates() {
+        UpdateService.shared.check(userInitiated: true)
+    }
+
+    @MainActor @objc private func installUpdate() {
+        UpdateService.shared.install()
+    }
+
+    @MainActor @objc private func showUpdateLog() {
+        UpdateService.shared.revealLog()
     }
 
     @objc private func openNotch() {

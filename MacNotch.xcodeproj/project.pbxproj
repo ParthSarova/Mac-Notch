@@ -36,6 +36,7 @@
 		226DFC54E4580811D0C4CED0 /* GlobalHotKeyService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DB776AF0245DBE7B76E8E9A /* GlobalHotKeyService.swift */; };
 		2DE0F9D83E880FFD695D90DA /* HUDService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25EEBD80A7964F66A7497ADB /* HUDService.swift */; };
 		5AE1C6CCE3162BFB553ED1D0 /* KeepAwakeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAAE13DECFE58FFB785E650F /* KeepAwakeService.swift */; };
+		E41AD56AFF9315FE86F133AC /* UpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A29AAFCAF05B30D4C744352 /* UpdateService.swift */; };
 		9E734A0FC7CEDFBBDAD7BE20 /* MediaRemoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5559668CE9FC8E34D6EC116 /* MediaRemoteService.swift */; };
 		A1C4A1C9C5D748D4B7310B11 /* CallActivityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B56C4E83DDE040B5A7DB1901 /* CallActivityService.swift */; };
 		29CCCE916197FD0F9635641A /* SystemStatsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 692B27F75F6B149D7398F933 /* SystemStatsService.swift */; };
@@ -85,6 +86,7 @@
 		7DB776AF0245DBE7B76E8E9A /* GlobalHotKeyService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GlobalHotKeyService.swift"; sourceTree = "<group>"; };
 		25EEBD80A7964F66A7497ADB /* HUDService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "HUDService.swift"; sourceTree = "<group>"; };
 		FAAE13DECFE58FFB785E650F /* KeepAwakeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeepAwakeService.swift"; sourceTree = "<group>"; };
+		0A29AAFCAF05B30D4C744352 /* UpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UpdateService.swift"; sourceTree = "<group>"; };
 		F5559668CE9FC8E34D6EC116 /* MediaRemoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MediaRemoteService.swift"; sourceTree = "<group>"; };
 		B56C4E83DDE040B5A7DB1901 /* CallActivityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CallActivityService.swift"; sourceTree = "<group>"; };
 		692B27F75F6B149D7398F933 /* SystemStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SystemStatsService.swift"; sourceTree = "<group>"; };
@@ -188,6 +190,7 @@
 				F5559668CE9FC8E34D6EC116 /* MediaRemoteService.swift */,
 				B56C4E83DDE040B5A7DB1901 /* CallActivityService.swift */,
 				692B27F75F6B149D7398F933 /* SystemStatsService.swift */,
+				0A29AAFCAF05B30D4C744352 /* UpdateService.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -466,6 +469,7 @@
 				226DFC54E4580811D0C4CED0 /* GlobalHotKeyService.swift in Sources */,
 				2DE0F9D83E880FFD695D90DA /* HUDService.swift in Sources */,
 				5AE1C6CCE3162BFB553ED1D0 /* KeepAwakeService.swift in Sources */,
+				E41AD56AFF9315FE86F133AC /* UpdateService.swift in Sources */,
 				9E734A0FC7CEDFBBDAD7BE20 /* MediaRemoteService.swift in Sources */,
 				A1C4A1C9C5D748D4B7310B11 /* CallActivityService.swift in Sources */,
 				29CCCE916197FD0F9635641A /* SystemStatsService.swift in Sources */,

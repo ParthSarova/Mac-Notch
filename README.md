@@ -35,6 +35,16 @@ Run the automated build-and-run script right from Terminal:
 ```
 This script compiles the native Swift binary, packages it into `build/MacNotch.app` with all resources and plists, and immediately launches it.
 
+### Updating
+Apps built with `build_and_run.sh` check GitHub for new commits on `main` (shortly after launch, then about twice a day). When an update is available you get a notification, and **Install Update** appears in the menu bar icon's menu and in Settings → Updates. Installing runs `git pull --ff-only` from this repository in the folder you built from, then `build_and_run.sh`, which relaunches the new version. Progress is logged to `~/Library/Logs/MacNotch/update.log`.
+
+To update by hand instead:
+```bash
+git pull
+./build_and_run.sh
+```
+Builds made from Xcode don't check for updates. You can turn checks off in Settings → Updates.
+
 ### Option 1: Xcode
 ```bash
 # 1. Open the project
@@ -237,6 +247,7 @@ MacNotch/
 - **All clipboard, notes, and shelf data is stored on-device only** in `~/Library/Application Support/MacNotch/`.
 - Weather uses [Open-Meteo](https://open-meteo.com) — open source, GDPR-compliant, no API key, no tracking.
 - GitHub integration stores the user-provided PAT in the macOS Keychain and sends it only to `api.github.com` when fetching pull requests.
+- Update checks ask `api.github.com` whether this repository has new commits. Nothing about you or your Mac is sent, and checks can be turned off in Settings.
 - No analytics, crash reporting, or telemetry of any kind.
 
 ---

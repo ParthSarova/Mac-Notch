@@ -66,6 +66,8 @@ struct GeneralSettingsView: View {
                         LaunchAtLoginHelper.setEnabled(enabled)
                     }
             }
+
+            UpdateSettingsSection()
             Section("Clipboard") {
                 Stepper("History limit: \(appState.clipboardHistoryLimit)", value: $appState.clipboardHistoryLimit, in: 10...1000, step: 10)
                 Toggle("Persist history between launches", isOn: $appState.clipboardPersist)
@@ -477,3 +479,45 @@ enum LaunchAtLoginHelper {
 
 // ServiceManagement import shim
 import ServiceManagement
+
+// MARK: - Updates
+
+private struct UpdateSettingsSection: View {
+    @ObservedObject private var updates = UpdateService.shared
+
+    var body: some View {
+        Section("Updates") {
+            Toggle("Check for updates automatically", isOn: $updates.automaticChecksEnabled)
+                .disabled(updates.status == .unsupported)
+            HStack {
+                Text(statusText)
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
+                Spacer()
+                if case .available = updates.status {
+                    Button("Install Update") { updates.install() }
+                } else {
+                    Button("Check Now") { updates.check(userInitiated: true) }
+                        .disabled(updates.status == .checking || updates.status == .installing
+                            || updates.status == .unsupported)
+                }
+            }
+            Text("Checks only ask api.github.com whether \(UpdateService.repository) has new commits. Nothing about you or your Mac is sent.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var statusText: String {
+        let build = updates.shortCommit.map { "Build \($0)" } ?? "Unknown build"
+        switch updates.status {
+        case .idle: return build
+        case .checking: return "\(build) · Checking…"
+        case .upToDate: return "\(build) · Up to date"
+        case .available(let count): return "\(build) · \(count) new change\(count == 1 ? "" : "s") available"
+        case .installing: return "Installing update… the app will relaunch."
+        case .failed(let message): return message
+        case .unsupported: return "Updates work for builds made with build_and_run.sh."
+        }
+    }
+}
