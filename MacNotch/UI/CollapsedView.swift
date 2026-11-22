@@ -56,7 +56,8 @@ struct NowPlayingActivityView: View {
 
     private var progress: CGFloat {
         guard media.trackDuration > 0 else { return 0 }
-        return min(max(CGFloat(media.playbackPosition / media.trackDuration), 0), 1)
+        let value = media.playbackPosition / media.trackDuration
+        return value.isFinite ? min(max(CGFloat(value), 0), 1) : 0
     }
 
     private var callLabel: some View {
@@ -342,7 +343,9 @@ private struct AudioWaveformView: View {
     private let phases: [Double] = [0, 1.4, 2.8, 4.2]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isPlaying)) { timeline in
+        // 20 fps is visually smooth for four tiny bars; 60 fps kept the CPU/GPU
+        // busy the whole time music played, even with the notch collapsed.
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !isPlaying)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             HStack(alignment: .center, spacing: 2.5) {
                 ForEach(0..<4) { index in
@@ -353,10 +356,10 @@ private struct AudioWaveformView: View {
                             startPoint: .bottom, endPoint: .top
                         ))
                         .frame(width: 2.5, height: isPlaying ? 4 + wave * 12 : 4)
-                        .shadow(color: palette.primary.color.opacity(0.42), radius: 3)
                 }
             }
             .frame(width: 18, height: 18)
+            .shadow(color: palette.primary.color.opacity(0.42), radius: 3)
         }
         .allowsHitTesting(false)
         .accessibilityLabel(isPlaying ? "Audio playing" : "Audio paused")
@@ -451,15 +454,14 @@ struct KeepAwakeIndicator: View {
 }
 
 struct ClockView: View {
-    @State private var time = Date()
-    private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
     var body: some View {
-        Text(time, style: .time)
-            .font(.system(size: 11, weight: .medium, design: .rounded))
-            .foregroundStyle(.white.opacity(0.7))
-            .onReceive(timer) { time = $0 }
-            .accessibilityLabel("Current time")
+        // The clock shows hours and minutes, so redraw once a minute instead of every second.
+        TimelineView(.everyMinute) { context in
+            Text(context.date, style: .time)
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.7))
+                .accessibilityLabel("Current time")
+        }
     }
 }
 

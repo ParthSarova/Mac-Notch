@@ -34,6 +34,8 @@ struct SystemView: View {
             .padding(12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { stats.beginLiveStats() }
+        .onDisappear { stats.endLiveStats() }
     }
 
     private var cpuColor: Color {

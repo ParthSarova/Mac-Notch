@@ -72,7 +72,9 @@ final class ClipboardStore: ObservableObject {
 
     // MARK: - Watching
     func startWatching() {
-        timer = Timer.publish(every: 0.5, on: .main, in: .common)
+        // NSPasteboard has no change notification; a 1s tick with tolerance
+        // lets macOS coalesce the wakeups.
+        timer = Timer.publish(every: 1, tolerance: 0.3, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in self?.checkPasteboard() }
     }

@@ -19,19 +19,47 @@ final class SystemStatsService: ObservableObject {
     @Published var networkDown: Double = 0    // bytes/s
 
     private var timer: AnyCancellable?
+    private var powerSourceRunLoopSource: CFRunLoopSource?
+    /// Number of visible views that display CPU/RAM. Those are only sampled while > 0.
+    private var liveStatsClients = 0
     private var prevNetStats: (up: UInt64, down: UInt64) = (0, 0)
     private var prevCPU: (user: UInt32, sys: UInt32, idle: UInt32) = (0, 0, 0)
     private var hasReadInitialPowerState = false
 
-    private init() { startPolling() }
+    private init() {
+        observePowerSources()
+        fetchBattery()
+    }
 
-    func startPolling() {
-        timer = Timer.publish(every: 2, on: .main, in: .common)
+    /// Battery and charger changes arrive as IOKit notifications, so nothing polls
+    /// in the background. CPU/RAM are sampled only while a view that shows them is visible.
+    func beginLiveStats() {
+        liveStatsClients += 1
+        guard liveStatsClients == 1 else { return }
+        timer = Timer.publish(every: 2, tolerance: 0.5, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
                 Task { [weak self] in await self?.update() }
             }
         Task { await update() }
+    }
+
+    func endLiveStats() {
+        liveStatsClients = max(0, liveStatsClients - 1)
+        guard liveStatsClients == 0 else { return }
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func observePowerSources() {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let service = Unmanaged<SystemStatsService>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { service.fetchBattery() }
+        }, context)?.takeRetainedValue() else { return }
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        powerSourceRunLoopSource = source
     }
 
     private func update() async {

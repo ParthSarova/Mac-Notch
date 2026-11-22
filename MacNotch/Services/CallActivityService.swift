@@ -38,11 +38,25 @@ private enum CallProcessDetector {
         // Browser microphone use only counts as a call when a supported meeting page is open.
         for process in processes {
             guard let target = browserTarget(for: process),
-                  let meetingURL = activeMeetingURL(in: target),
-                  let name = meetingName(for: meetingURL) else { continue }
+                  let name = cachedMeetingName(in: target) else { continue }
             return name
         }
         return nil
+    }
+
+    /// Listing every tab URL over Apple Events is costly, so reuse the answer for a
+    /// while as long as the same browser keeps the microphone open.
+    private static var meetingNameCache: [String: (name: String?, checkedAt: Date)] = [:]
+    private static let meetingNameCacheLifetime: TimeInterval = 15
+
+    private static func cachedMeetingName(in target: BrowserCallTarget) -> String? {
+        if let cached = meetingNameCache[target.bundleIdentifier],
+           Date().timeIntervalSince(cached.checkedAt) < meetingNameCacheLifetime {
+            return cached.name
+        }
+        let name = activeMeetingURL(in: target).flatMap(meetingName(for:))
+        meetingNameCache[target.bundleIdentifier] = (name, Date())
+        return name
     }
 
     @available(macOS 14.2, *)
@@ -147,10 +161,8 @@ private enum CallProcessDetector {
             return meetingURLs
         end tell
         """#
-        guard let appleScript = NSAppleScript(source: script) else { return nil }
-        var error: NSDictionary?
-        let result = appleScript.executeAndReturnError(&error)
-        guard error == nil else { return nil }
+        // Runs on the shared serial AppleScript queue (see startCallDetection).
+        guard let result = runAppleScriptDescriptor(script) else { return nil }
 
         for value in stringValues(in: result) {
             guard let url = URL(string: value), meetingName(for: url) != nil else { continue }
@@ -239,8 +251,10 @@ final class CallActivityService: ObservableObject {
     }
 
     private func startCallDetection() {
-        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "com.macnotch.callDetection"))
-        timer.schedule(deadline: .now() + .seconds(1), repeating: .seconds(1), leeway: .milliseconds(250))
+        // Browser meeting detection uses NSAppleScript, which must never run
+        // concurrently with the media scripts, so share their serial queue.
+        let timer = DispatchSource.makeTimerSource(queue: appleScriptQueue)
+        timer.schedule(deadline: .now() + .seconds(2), repeating: .seconds(3), leeway: .seconds(1))
         timer.setEventHandler { [weak self] in
             let detectedName = CallProcessDetector.activeCallName()
             Task { @MainActor [weak self] in

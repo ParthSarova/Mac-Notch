@@ -102,8 +102,36 @@ private func extractArtworkPalette(from data: Data) -> MediaArtworkPalette? {
     return MediaArtworkPalette(primary: primary, secondary: secondary)
 }
 
-private let browserAutomationQueue = DispatchQueue(label: "MacNotch.browserAutomation", qos: .userInitiated)
-private let backgroundBrowserAutomationQueue = DispatchQueue(label: "MacNotch.backgroundBrowserAutomation", qos: .utility)
+/// NSAppleScript is not thread-safe. Running scripts on several threads at once
+/// (media polling, background tab scans and call detection used to) crashes inside
+/// the AppleScript component, so every script in the app runs on this one serial queue.
+let appleScriptQueue = DispatchQueue(label: "MacNotch.appleScript", qos: .utility)
+private let browserAutomationQueue = appleScriptQueue
+private let backgroundBrowserAutomationQueue = appleScriptQueue
+
+/// Compiling the media scripts (which embed a large JavaScript payload) costs far more
+/// than running them, so compiled scripts are reused. Only touched on `appleScriptQueue`.
+private var compiledAppleScripts: [String: NSAppleScript] = [:]
+private let compiledAppleScriptLimit = 32
+
+private func compiledAppleScript(_ source: String) -> NSAppleScript? {
+    if let cached = compiledAppleScripts[source] { return cached }
+    guard let script = NSAppleScript(source: source) else { return nil }
+    var error: NSDictionary?
+    guard script.compileAndReturnError(&error) else { return nil }
+    if compiledAppleScripts.count >= compiledAppleScriptLimit {
+        compiledAppleScripts.removeAll(keepingCapacity: true)
+    }
+    compiledAppleScripts[source] = script
+    return script
+}
+
+/// Media positions come from web pages and AppleScript; drop NaN, infinity and
+/// absurd values so views never convert them to Int (which traps).
+private func sanitizedTime(_ value: Double?, allowZero: Bool = true) -> Double? {
+    guard let value, value.isFinite, value < 360_000 else { return nil }
+    return allowZero ? (value >= 0 ? value : nil) : (value > 0 ? value : nil)
+}
 private let youtubeMusicAppBundleIdentifier = "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod"
 private let spotifyBundleIdentifier = "com.spotify.client"
 private let appleMusicBundleIdentifier = "com.apple.Music"
@@ -238,8 +266,11 @@ private let browserMediaSnapshotJavaScript = #"""
         return node ? (node.content || node.getAttribute('content') || '') : '';
     };
     var pageTitle = metaContent('meta[property="og:title"]') || document.title || site;
+    // Try the cheap light-DOM lookup first; walking every shadow root of the
+    // YouTube Music page on each poll is expensive for the browser.
     var playerBar = host === 'music.youtube.com'
-        ? (queryDeep('ytmusic-app-layout ytmusic-player-bar.ytmusic-app')[0]
+        ? (document.querySelector('ytmusic-player-bar')
+            || queryDeep('ytmusic-app-layout ytmusic-player-bar.ytmusic-app')[0]
             || queryDeep('ytmusic-player-bar')[0]
             || null)
         : null;
@@ -411,15 +442,17 @@ private let browserMediaSnapshotJavaScript = #"""
 })()
 """#
 
-private func runAppleScriptDescriptor(_ source: String) -> NSAppleEventDescriptor? {
-    guard let appleScript = NSAppleScript(source: source) else { return nil }
+/// Must be called on `appleScriptQueue`.
+func runAppleScriptDescriptor(_ source: String) -> NSAppleEventDescriptor? {
+    guard let appleScript = compiledAppleScript(source) else { return nil }
     var error: NSDictionary?
     let result = appleScript.executeAndReturnError(&error)
     return error == nil ? result : nil
 }
 
+/// Must be called on `appleScriptQueue`.
 private func runAppleScript(_ source: String, includeErrorDetails: Bool = false) -> String? {
-    guard let appleScript = NSAppleScript(source: source) else {
+    guard let appleScript = compiledAppleScript(source) else {
         return includeErrorDetails
             ? "ERROR|compile|The browser automation script could not be compiled."
             : nil
@@ -921,8 +954,8 @@ private func querySpotifyApp() -> MediaSnapshot? {
         album: values[2].isEmpty ? nil : values[2],
         artwork: values[3].isEmpty ? nil : values[3],
         isPlaying: values[6].lowercased() == "playing",
-        position: Double(values[4]),
-        duration: Double(values[5]).map { $0 / 1_000 }
+        position: sanitizedTime(Double(values[4])),
+        duration: sanitizedTime(Double(values[5]).map { $0 / 1_000 }, allowZero: false)
     )
 }
 
@@ -962,7 +995,14 @@ final class MediaRemoteService: ObservableObject {
     private var browserQueryInFlight = false
     private var backgroundBrowserQueryInFlight = false
     private var lastBackgroundBrowserQueryAt = Date.distantPast
-    private let backgroundBrowserQueryInterval: TimeInterval = 2.5
+    /// Background-tab scans run JavaScript in every open tab of every browser,
+    /// so keep them rare unless the Now Playing panel is on screen.
+    private var backgroundBrowserQueryInterval: TimeInterval { isInteractive ? 6 : 20 }
+    private var pollWorkItem: DispatchWorkItem?
+    /// True while the Now Playing panel is visible; enables faster polling.
+    private var isInteractive = false
+    /// True while the displays or the system sleep, or the user session is inactive.
+    private var isSuspended = false
     private var mediaCommandGeneration = 0
     private var mediaSnapshotGeneration = 0
     private var currentBrowserURL: String?
@@ -1015,16 +1055,27 @@ final class MediaRemoteService: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Also poll at a reasonable interval as a fallback
-        Timer.publish(every: 1, on: .main, in: .common)
-            .autoconnect()
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.refreshNowPlaying()
-            }
-            .store(in: &cancellables)
+        // Stop all polling while nobody can see the notch.
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.willSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            workspaceCenter.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.setSuspended(true) }
+                .store(in: &cancellables)
+        }
+        for name in [NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.didWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspaceCenter.publisher(for: name)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.setSuspended(false) }
+                .store(in: &cancellables)
+        }
 
         refresh()
+        schedulePoll()
 
         // Browser media sessions can become readable a little after app launch
         // (especially when a browser/PWA is restoring an already-playing tab).
@@ -1040,6 +1091,53 @@ final class MediaRemoteService: ObservableObject {
 
     func refresh() {
         refreshNowPlaying(queueIfBusy: true)
+    }
+
+    /// Call when the Now Playing panel appears or disappears. Polling is fast
+    /// only while it is visible; otherwise it backs off to save battery.
+    func setInteractive(_ interactive: Bool) {
+        guard isInteractive != interactive else { return }
+        isInteractive = interactive
+        if interactive { refresh() }
+        schedulePoll()
+    }
+
+    private var pollInterval: TimeInterval {
+        if isInteractive { return 1 }
+        if isPlaying { return 2 }
+        return 4
+    }
+
+    /// Adaptive polling loop. Apple Events into browsers are expensive, so the
+    /// interval depends on whether anything is playing and whether the panel is open.
+    private func schedulePoll() {
+        pollWorkItem?.cancel()
+        pollWorkItem = nil
+        guard hasStartedObserving, !isSuspended else { return }
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.pollWorkItem = nil
+            self.refreshNowPlaying()
+            self.schedulePoll()
+        }
+        pollWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + pollInterval, execute: workItem)
+    }
+
+    private func setSuspended(_ suspended: Bool) {
+        guard isSuspended != suspended else { return }
+        isSuspended = suspended
+        if suspended {
+            pollWorkItem?.cancel()
+            pollWorkItem = nil
+            startupRefreshWorkItems.forEach { $0.cancel() }
+            startupRefreshWorkItems.removeAll()
+            positionTimer?.cancel()
+            positionTimer = nil
+        } else {
+            refresh()
+            schedulePoll()
+        }
     }
 
     private func refreshNowPlaying(queueIfBusy: Bool = false) {
@@ -1215,7 +1313,19 @@ final class MediaRemoteService: ObservableObject {
     /// Browser tabs use the standard Media Session API when the site provides it,
     /// with HTML audio/video elements as a fallback. Spotify's desktop app is read
     /// through its AppleScript dictionary.
-    private func applyMediaSnapshot(_ snapshot: MediaSnapshot) {
+    private func applyMediaSnapshot(_ rawSnapshot: MediaSnapshot) {
+        let snapshot = MediaSnapshot(
+            url: rawSnapshot.url,
+            site: rawSnapshot.site,
+            title: rawSnapshot.title,
+            artist: rawSnapshot.artist,
+            album: rawSnapshot.album,
+            artwork: rawSnapshot.artwork,
+            isPlaying: rawSnapshot.isPlaying,
+            position: sanitizedTime(rawSnapshot.position),
+            duration: sanitizedTime(rawSnapshot.duration, allowZero: false),
+            browserBundleIdentifier: rawSnapshot.browserBundleIdentifier
+        )
         let resolvedTitle = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resolvedTitle.isEmpty else { return }
         mediaSnapshotGeneration += 1
@@ -1347,32 +1457,29 @@ final class MediaRemoteService: ObservableObject {
         }
         if artistName != artist { artistName = artist }
         if albumTitle != album { albumTitle = album }
-        if let duration = info?[MPMediaItemPropertyPlaybackDuration] as? TimeInterval,
+        if let duration = sanitizedTime(info?[MPMediaItemPropertyPlaybackDuration] as? TimeInterval, allowZero: false),
            abs(trackDuration - duration) > 0.2 { trackDuration = duration }
-        if let position = info?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval,
+        if let position = sanitizedTime(info?[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval),
            abs(playbackPosition - position) > 0.2 { playbackPosition = position }
         let rate = info?[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
         if isPlaying != (rate > 0) { isPlaying = rate > 0 }
 
         // Artwork
         if let artworkItem = info?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork {
-            if let newArtwork = artworkItem.image(at: CGSize(width: 80, height: 80)) {
-                let artworkChanged = titleChanged || artwork?.isEqual(newArtwork) != true
+            // Each call returns a new NSImage instance, so only replace the artwork
+            // (and redo the palette extraction) when the track actually changed.
+            if artwork != nil && !titleChanged && !trackChanged {
+                // Keep the current artwork and palette.
+            } else if let newArtwork = artworkItem.image(at: CGSize(width: 80, height: 80)) {
                 artwork = newArtwork
-                if artworkChanged {
-                    if let imageData = newArtwork.tiffRepresentation {
-                        artworkPalette = extractArtworkPalette(from: imageData) ?? .fallback
-                    } else {
-                        artworkPalette = .fallback
-                    }
-                }
+                artworkPalette = newArtwork.tiffRepresentation.flatMap(extractArtworkPalette(from:)) ?? .fallback
             } else {
                 artwork = nil
-                artworkPalette = .fallback
+                if artworkPalette != .fallback { artworkPalette = .fallback }
             }
         } else {
             if artwork != nil { artwork = nil }
-            artworkPalette = .fallback
+            if artworkPalette != .fallback { artworkPalette = .fallback }
         }
         currentBrowserURL = nil
         currentBrowserBundleIdentifier = nil
@@ -1392,8 +1499,13 @@ final class MediaRemoteService: ObservableObject {
 
     // MARK: - Smooth Position
     private func startPositionTimer() {
+        let start = positionStart
         stopPositionTimer()
-        positionTimer = Timer.publish(every: 0.5, on: .main, in: .common)
+        positionStart = start
+        guard !isSuspended else { return }
+        // The UI only shows whole seconds; a 1s tick with tolerance lets macOS
+        // coalesce wakeups instead of re-rendering every observer twice a second.
+        positionTimer = Timer.publish(every: 1, tolerance: 0.25, on: .main, in: .common)
             .autoconnect()
             .sink { [weak self] _ in
                 guard let self, let start = self.positionStart else { return }
@@ -1513,7 +1625,7 @@ final class MediaRemoteService: ObservableObject {
             action = "set player position to \(formattedSeconds)"
         }
         let script = "tell application \"Spotify\" to \(action)"
-        browserAutomationQueue.async { [weak self] in
+        browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
             if runAppleScriptDescriptor(script) != nil { return }
             if let fallbackMediaKey {
                 DispatchQueue.main.async { [weak self] in self?.sendMediaKey(fallbackMediaKey) }
@@ -1536,7 +1648,7 @@ final class MediaRemoteService: ObservableObject {
         let targets = browserTargets().sorted { lhs, rhs in
             (lhs.bundleIdentifier == preferredBundleIdentifier) && (rhs.bundleIdentifier != preferredBundleIdentifier)
         }
-        browserAutomationQueue.async { [weak self] in
+        browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
             var commandSucceeded = false
             var lastCommandResult = "no-browser-target"
             for target in targets {
@@ -1589,7 +1701,7 @@ final class MediaRemoteService: ObservableObject {
         guard mediaCommandGeneration == commandGeneration,
               currentTrackIdentity == sourceTrackIdentity else { return }
 
-        browserAutomationQueue.async { [weak self] in
+        browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
             let result = queryBrowserMedia(scanBackgroundTabs: false)
             DispatchQueue.main.async {
                 guard let self,
@@ -1695,7 +1807,7 @@ final class MediaRemoteService: ObservableObject {
             let targets = browserTargets().sorted { lhs, rhs in
                 (lhs.bundleIdentifier == preferredBundleIdentifier) && (rhs.bundleIdentifier != preferredBundleIdentifier)
             }
-            browserAutomationQueue.async {
+            browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) {
                 for target in targets {
                     if runAppleScript(browserFocusScript(for: target, matchingURL: currentBrowserURL)) == "opened" {
                         return

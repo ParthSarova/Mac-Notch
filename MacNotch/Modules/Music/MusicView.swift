@@ -77,7 +77,12 @@ struct MusicView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .onAppear { media.refresh() }
+        .onAppear { media.setInteractive(true) }
+        .onDisappear {
+            // Close the popover before its anchor view goes away when the notch collapses.
+            showOutputPicker = false
+            media.setInteractive(false)
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -97,7 +102,7 @@ private struct MusicLyricsPanel: View {
             media.trackTitle ?? "",
             media.artistName ?? "",
             media.albumTitle ?? "",
-            String(Int(media.trackDuration.rounded()))
+            String(safeSeconds(media.trackDuration))
         ].joined(separator: "|")
     }
 
@@ -224,8 +229,19 @@ private struct MusicLyricsPanel: View {
     }
 
     private func formatTime(_ time: TimeInterval) -> String {
-        String(format: "%d:%02d", Int(time) / 60, Int(time) % 60)
+        formatPlaybackTime(time)
     }
+}
+
+/// Int(Double) traps on NaN, infinity and out-of-range values, so clamp first.
+func safeSeconds(_ time: TimeInterval) -> Int {
+    guard time.isFinite else { return 0 }
+    return Int(min(max(time, 0), 359_999).rounded(.down))
+}
+
+func formatPlaybackTime(_ time: TimeInterval) -> String {
+    let seconds = safeSeconds(time)
+    return String(format: "%d:%02d", seconds / 60, seconds % 60)
 }
 
 private struct LyricsResponse: Decodable {
@@ -258,7 +274,7 @@ private final class LyricsLookup: ObservableObject {
         let cleanTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanArtist = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanAlbum = album?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let durationSeconds = Int(duration.rounded())
+        let durationSeconds = safeSeconds(duration.rounded())
         let key = [cleanTitle, cleanArtist, cleanAlbum, String(durationSeconds)].joined(separator: "|")
         guard key != lastLookupKey else { return }
         lastLookupKey = key
@@ -516,8 +532,9 @@ struct ScrubberView: View {
     @State private var dragPos: TimeInterval = 0
 
     private var progress: Double {
-        guard duration > 0 else { return 0 }
-        return min(max((isDragging ? dragPos : position) / duration, 0), 1)
+        guard duration > 0, duration.isFinite else { return 0 }
+        let value = (isDragging ? dragPos : position) / duration
+        return value.isFinite ? min(max(value, 0), 1) : 0
     }
 
     var body: some View {
@@ -557,7 +574,7 @@ struct ScrubberView: View {
             HStack {
                 Text(formatTime(isDragging ? dragPos : position))
                 Spacer()
-                Text("-" + formatTime(duration - (isDragging ? dragPos : position)))
+                Text("-" + formatTime(max(0, duration - (isDragging ? dragPos : position))))
             }
             .font(.system(size: 9, design: .monospaced))
             .foregroundStyle(.white.opacity(0.5))
@@ -566,8 +583,7 @@ struct ScrubberView: View {
     }
 
     private func formatTime(_ t: TimeInterval) -> String {
-        let m = Int(t) / 60, s = Int(t) % 60
-        return String(format: "%d:%02d", m, s)
+        formatPlaybackTime(t)
     }
 }
 
@@ -629,7 +645,8 @@ struct AudioOutputPickerView: View {
                     audio.setDefaultOutput(deviceID: device.id)
                 } label: {
                     HStack {
-                        Image(systemName: audio.currentDeviceID == device.id ? "checkmark" : "")
+                        Image(systemName: "checkmark")
+                            .opacity(audio.currentDeviceID == device.id ? 1 : 0)
                             .frame(width: 16)
                         Text(device.name)
                             .font(.system(size: 13))

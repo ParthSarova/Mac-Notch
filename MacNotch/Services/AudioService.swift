@@ -214,9 +214,20 @@ final class AudioService: ObservableObject {
     }
 
     private func observeDeviceChanges() {
-        // Poll for device changes every 3 seconds (safe; not event-tap-based for simplicity)
-        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        // Let CoreAudio tell us when devices or the default output change instead
+        // of polling every few seconds.
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.fetchDevices() }
+        }
+        for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultOutputDevice] {
+            var address = AudioObjectPropertyAddress(
+                mSelector: selector,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject), &address, .main, listener
+            )
         }
     }
 }
