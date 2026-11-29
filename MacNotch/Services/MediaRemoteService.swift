@@ -472,7 +472,10 @@ private func escapeAppleScriptString(_ value: String) -> String {
         .replacingOccurrences(of: "\"", with: "\\\"")
         .replacingOccurrences(of: "\r\n", with: "\n")
         .replacingOccurrences(of: "\r", with: "\n")
-        .replacingOccurrences(of: "\n", with: "\" & linefeed & \"")
+        // AppleScript compiles "\n" to a linefeed, so the whole JavaScript payload
+        // stays one string literal. Joining lines with `& linefeed &` made AppleScript
+        // rebuild (and garbage-collect) the string on every single poll.
+        .replacingOccurrences(of: "\n", with: "\\n")
 }
 
 private func mediaResult(from value: String?) -> MediaSnapshot? {

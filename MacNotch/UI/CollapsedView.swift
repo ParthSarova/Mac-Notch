@@ -331,38 +331,141 @@ private struct NowPlayingArtworkView: View {
             .frame(width: 24, height: 24)
             .clipShape(Circle())
         }
+        // No implicit animation: progress moves once a second, and animating each
+        // tick kept SwiftUI rendering frames for a quarter of every second.
         .frame(width: 34, height: 34)
-        .animation(.linear(duration: 0.25), value: progress)
         .accessibilityLabel("Track artwork and playback progress")
     }
 }
 
-private struct AudioWaveformView: View {
+/// Bars animate with Core Animation, which runs in the render server: the app does
+/// no per-frame work. A SwiftUI TimelineView re-ran layout and CPU rasterisation of
+/// the whole pill every frame for as long as music played.
+private struct AudioWaveformView: NSViewRepresentable {
     let isPlaying: Bool
     let palette: MediaArtworkPalette
-    private let phases: [Double] = [0, 1.4, 2.8, 4.2]
 
-    var body: some View {
-        // 20 fps is visually smooth for four tiny bars; 60 fps kept the CPU/GPU
-        // busy the whole time music played, even with the notch collapsed.
-        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !isPlaying)) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 2.5) {
-                ForEach(0..<4) { index in
-                    let wave = CGFloat((sin(time * 5.2 + phases[index]) + 1) / 2)
-                    Capsule()
-                        .fill(LinearGradient(
-                            colors: [palette.secondary.color.opacity(0.9), palette.primary.color],
-                            startPoint: .bottom, endPoint: .top
-                        ))
-                        .frame(width: 2.5, height: isPlaying ? 4 + wave * 12 : 4)
-                }
-            }
-            .frame(width: 18, height: 18)
-            .shadow(color: palette.primary.color.opacity(0.42), radius: 3)
+    func makeNSView(context: Context) -> WaveformLayerView {
+        WaveformLayerView(frame: NSRect(x: 0, y: 0, width: 18, height: 18))
+    }
+
+    func updateNSView(_ view: WaveformLayerView, context: Context) {
+        view.update(isPlaying: isPlaying, palette: palette)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WaveformLayerView, context: Context) -> CGSize? {
+        CGSize(width: 18, height: 18)
+    }
+}
+
+final class WaveformLayerView: NSView {
+    private static let barCount = 4
+    private static let barWidth: CGFloat = 2.5
+    private static let barSpacing: CGFloat = 2.5
+    private static let minHeight: CGFloat = 4
+    private static let maxHeight: CGFloat = 16
+    private static let animationKey = "macnotch.wave"
+
+    private var bars: [CAGradientLayer] = []
+    private var isAnimating = false
+    private var palette: MediaArtworkPalette?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+        for _ in 0..<Self.barCount {
+            let bar = CAGradientLayer()
+            bar.startPoint = CGPoint(x: 0.5, y: 0)
+            bar.endPoint = CGPoint(x: 0.5, y: 1)
+            bar.cornerRadius = Self.barWidth / 2
+            bar.shadowOpacity = 0.42
+            bar.shadowRadius = 3
+            bar.shadowOffset = .zero
+            layer?.addSublayer(bar)
+            bars.append(bar)
         }
-        .allowsHitTesting(false)
-        .accessibilityLabel(isPlaying ? "Audio playing" : "Audio paused")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 18, height: 18) }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        let totalWidth = CGFloat(Self.barCount) * Self.barWidth + CGFloat(Self.barCount - 1) * Self.barSpacing
+        var x = (bounds.width - totalWidth) / 2
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for bar in bars {
+            // Full height with a vertical scale animation keeps the bars centred.
+            bar.bounds = CGRect(x: 0, y: 0, width: Self.barWidth, height: Self.maxHeight)
+            bar.position = CGPoint(x: x + Self.barWidth / 2, y: bounds.midY)
+            x += Self.barWidth + Self.barSpacing
+        }
+        CATransaction.commit()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // Animations are removed when a layer leaves the window; re-add on return.
+        if window != nil, isAnimating { startAnimations() }
+    }
+
+    func update(isPlaying: Bool, palette: MediaArtworkPalette) {
+        if self.palette != palette {
+            self.palette = palette
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            let colors = [
+                NSColor(srgbRed: palette.secondary.red, green: palette.secondary.green,
+                        blue: palette.secondary.blue, alpha: 0.9).cgColor,
+                NSColor(srgbRed: palette.primary.red, green: palette.primary.green,
+                        blue: palette.primary.blue, alpha: 1).cgColor
+            ]
+            for bar in bars {
+                bar.colors = colors
+                bar.shadowColor = colors[1]
+            }
+            CATransaction.commit()
+        }
+        setAccessibilityLabel(isPlaying ? "Audio playing" : "Audio paused")
+        guard isPlaying != isAnimating else { return }
+        isAnimating = isPlaying
+        if isPlaying { startAnimations() } else { stopAnimations() }
+    }
+
+    private func startAnimations() {
+        let restingScale = Self.minHeight / Self.maxHeight
+        // Durations and offsets match the old sine wave (period ~1.2s, 1.4 rad apart).
+        let period = 2 * Double.pi / 5.2
+        for (index, bar) in bars.enumerated() {
+            bar.removeAnimation(forKey: Self.animationKey)
+            let animation = CABasicAnimation(keyPath: "transform.scale.y")
+            animation.fromValue = restingScale
+            animation.toValue = 1.0
+            animation.duration = period / 2
+            animation.autoreverses = true
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.timeOffset = period * Double(index) * 1.4 / (2 * Double.pi)
+            bar.transform = CATransform3DMakeScale(1, restingScale, 1)
+            bar.add(animation, forKey: Self.animationKey)
+        }
+    }
+
+    private func stopAnimations() {
+        let restingScale = Self.minHeight / Self.maxHeight
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for bar in bars {
+            bar.removeAnimation(forKey: Self.animationKey)
+            bar.transform = CATransform3DMakeScale(1, restingScale, 1)
+        }
+        CATransaction.commit()
     }
 }
 
