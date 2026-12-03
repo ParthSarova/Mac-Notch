@@ -8,78 +8,84 @@ struct NotesView: View {
     @State private var savedMessage: String?
     @State private var isSaving = false
 
+    private var tint: Color { NotchTab.notes.accent }
+    private var isEmpty: Bool { noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Toolbar
-            HStack {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "note.text", tint: tint)
                 Text("Quick Note")
-                    .font(.notch(size: 13, weight: .semibold))
+                    .font(.notch(size: 14, weight: .bold))
                     .foregroundStyle(.white)
+                if let msg = savedMessage {
+                    Label(msg, systemImage: "checkmark.circle.fill")
+                        .font(.notch(size: 11, weight: .semibold))
+                        .foregroundStyle(NotchTab.system.accent)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
                 Spacer()
+                Button { noteText = "" } label: {
+                    SecondaryCircleLabel(systemName: "trash", size: 28)
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(noteText.isEmpty)
+                .help("Clear note")
+                .accessibilityLabel("Clear note")
+
                 Button {
                     saveToAppleNotes()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         if isSaving {
                             ProgressView().controlSize(.mini)
                         } else {
-                            Image(systemName: "square.and.arrow.up")
+                            Image(systemName: "square.and.arrow.down.fill")
                         }
                         Text("Save to Notes")
                     }
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.yellow)
+                    .font(.notch(size: 12, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .frame(height: 28)
+                    .background(Capsule().fill(Color.white))
+                    .shadow(color: tint.opacity(isEmpty ? 0 : 0.5), radius: 8)
+                    .opacity(isEmpty ? 0.5 : 1)
                 }
-                .buttonStyle(.plain)
-                .disabled(noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSaving)
+                .buttonStyle(PressableButtonStyle())
+                .disabled(isEmpty || isSaving)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 12)
-            .padding(.bottom, 8)
 
-            // Text editor
             ZStack(alignment: .topLeading) {
                 if noteText.isEmpty {
-                    Text("Type a quick note…")
-                        .font(.notch(size: 13))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                        .padding(8)
+                    Text("Jot something down…")
+                        .font(.notch(size: 14))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.45)))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $noteText)
-                    .font(.notch(size: 13))
+                    .font(.notch(size: 14))
                     .foregroundStyle(.white)
                     .scrollContentBackground(.hidden)
                     .background(Color.clear)
-                    .padding(4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.06))
-            )
-            .padding(.horizontal, 12)
-
-            // Footer
-            HStack {
-                Text("\(noteText.count) characters")
-                    .font(.notch(size: 10))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                Spacer()
-                if let msg = savedMessage {
-                    Text(msg)
-                        .font(.notch(size: 11))
-                        .foregroundStyle(.green.opacity(0.8))
-                        .transition(.opacity)
-                }
-                Button("Clear") { noteText = "" }
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.red.opacity(0.6))
-                    .buttonStyle(.plain)
+            .notchCard(tint: tint, padding: 10)
+            .overlay(alignment: .bottomTrailing) {
+                Text("\(noteText.count)")
+                    .font(.notch(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                    .padding(10)
+                    .accessibilityLabel("\(noteText.count) characters")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
         }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .animation(AnimationConstants.snappy, value: savedMessage)
     }
 
     private func saveToAppleNotes() {

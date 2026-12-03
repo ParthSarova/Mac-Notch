@@ -107,80 +107,82 @@ struct GitHubView: View {
     @EnvironmentObject var appState: AppState
     @State private var showConfig = false
 
+    private var tint: Color { NotchTab.github.accent }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "arrow.triangle.pull", tint: tint)
                 Text("Pull Requests")
-                    .font(.notch(size: 13, weight: .semibold))
+                    .font(.notch(size: 14, weight: .bold))
                     .foregroundStyle(.white)
+                if !service.pullRequests.isEmpty {
+                    Text("\(service.pullRequests.count)")
+                        .font(.notch(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 8)
+                        .frame(height: 20)
+                        .background(Capsule().fill(tint.opacity(0.16)))
+                        .accessibilityLabel("\(service.pullRequests.count) open")
+                }
                 Spacer()
                 Button {
                     Task { await service.fetch() }
                 } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                    SecondaryCircleLabel(systemName: "arrow.clockwise", size: 28)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .help("Refresh pull requests")
                 .accessibilityLabel("Refresh pull requests")
 
                 Button {
                     showConfig.toggle()
                 } label: {
-                    Image(systemName: "gear")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                    SecondaryCircleLabel(systemName: "gearshape.fill", size: 28)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .help("GitHub settings")
                 .accessibilityLabel("GitHub settings")
                 .popover(isPresented: $showConfig) {
                     GitHubConfigView()
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
-            if !appState.githubEnabled {
-                Spacer()
-                Text("Enable GitHub in Settings to track PRs.")
-                    .font(.notch(size: 12))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                Spacer()
-            } else if service.isLoading {
-                Spacer()
-                ProgressView("Fetching PRs…").foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-                Spacer()
-            } else if let err = service.errorMessage {
-                Spacer()
-                Text(err).font(.notch(size: 12)).foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                    .multilineTextAlignment(.center).padding(.horizontal, 20)
-                Spacer()
-            } else if service.pullRequests.isEmpty {
-                Spacer()
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").font(.notch(size: 32)).foregroundStyle(.green.opacity(0.5))
-                    Text("No open PRs").font(.notch(size: 13)).foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                }
-                Spacer()
-            } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(service.pullRequests) { pr in
-                            PRRow(pr: pr)
+            Group {
+                if !appState.githubEnabled {
+                    NotchEmptyState(
+                        systemName: "arrow.triangle.pull",
+                        title: "GitHub is off",
+                        message: "Turn it on in Settings, then add a token and repositories with the gear button.",
+                        tint: tint
+                    )
+                } else if service.isLoading && service.pullRequests.isEmpty {
+                    ProgressView().controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let err = service.errorMessage {
+                    NotchEmptyState(systemName: "exclamationmark.triangle.fill", title: "Couldn’t load pull requests", message: err, tint: NotchTab.calendar.accent)
+                } else if service.pullRequests.isEmpty {
+                    NotchEmptyState(systemName: "checkmark.seal.fill", title: "No open pull requests", message: "You’re all caught up.", tint: NotchTab.system.accent)
+                } else {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 6) {
+                            ForEach(service.pullRequests) { pr in
+                                PRRow(pr: pr)
+                            }
                         }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
                     }
-                    .padding(10)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
             if appState.githubEnabled { Task { await service.fetch() } }
         }
+        .onDisappear { showConfig = false }
     }
 }
 
@@ -195,9 +197,12 @@ struct PRRow: View {
             HStack(spacing: 8) {
                 // PR number
                 Text("#\(pr.number)")
-                    .font(.notch(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                    .frame(width: 36, alignment: .trailing)
+                    .font(.notch(size: 11, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(NotchTab.github.accent)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(NotchTab.github.accent.opacity(0.16)))
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
@@ -207,7 +212,7 @@ struct PRRow: View {
                                 .background(Capsule().fill(Color.white.opacity(0.1)))
                         }
                         Text(pr.title)
-                            .font(.notch(size: 12))
+                            .font(.notch(size: 13, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
@@ -225,10 +230,14 @@ struct PRRow: View {
                     .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(isHovered ? 0.1 : 0.055))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.07), lineWidth: 0.7)
             )
         }
         .buttonStyle(.plain)

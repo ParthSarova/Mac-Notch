@@ -16,87 +16,65 @@ struct LauncherView: View {
         }
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 9) {
-                Image(systemName: "square.grid.2x2.fill")
-                    .font(.notch(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("App Launcher")
-                        .font(.notch(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Text("Find and open apps without leaving the notch.")
-                        .font(.notch(size: 10))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 8)
+    private var tint: Color { NotchTab.launcher.accent }
 
-            // Search
+    var body: some View {
+        VStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                TextField("Search apps…", text: $query)
+                Image(systemName: "magnifyingglass")
+                    .font(.notch(size: 12, weight: .semibold))
+                    .foregroundStyle(tint)
+                TextField("Search apps", text: $query)
                     .textFieldStyle(.plain)
                     .foregroundStyle(.white)
                     .font(.notch(size: 13))
+                Text("\(filteredApps.count)")
+                    .font(.notch(size: 11, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(Capsule().fill(tint.opacity(0.16)))
+                    .accessibilityLabel("\(filteredApps.count) apps")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .frame(height: 32)
+            .background(Capsule().fill(Color.white.opacity(0.07)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.8))
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
-            // Running apps strip
-            if !apps.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Running")
-                        .font(.notch(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                        .padding(.horizontal, 14)
-
+            if !apps.isEmpty && query.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    SectionLabel(text: "Running", tint: tint)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             ForEach(apps, id: \.processIdentifier) { app in
                                 AppIconButton(app: app)
                             }
                         }
-                        .padding(.horizontal, 14)
                     }
                 }
-                .padding(.top, 10)
+                .notchCard(tint: tint, padding: 10)
+                .padding(.horizontal, 16)
             }
 
-            HStack {
-                Text("Applications")
-                    .font(.notch(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.45)))
-                Spacer()
-                Text("\(filteredApps.count)")
-                    .font(.notch(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
-            }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 2)
-
-            // Keep the full installed-app catalog reachable inside the taller launcher panel.
             ScrollView(.vertical, showsIndicators: false) {
                 if filteredApps.isEmpty {
-                    Text(query.isEmpty ? "No apps found" : "No matching apps")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.45)))
-                        .frame(maxWidth: .infinity, minHeight: 100)
+                    NotchEmptyState(
+                        systemName: "magnifyingglass",
+                        title: query.isEmpty ? "No apps found" : "No matching apps",
+                        tint: tint
+                    )
+                    .frame(minHeight: 140)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 10)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 78), spacing: 8)], spacing: 8) {
                         ForEach(filteredApps, id: \.self) { url in
                             AppURLIconButton(url: url)
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -131,25 +109,22 @@ struct AppIconButton: View {
         Button {
             app.activate(options: .activateIgnoringOtherApps)
         } label: {
-            VStack(spacing: 4) {
-                if let icon = app.icon {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .frame(width: 42, height: 42)
-                }
-                Text(app.localizedName ?? "")
-                    .font(.notch(size: 10))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .frame(height: 24)
+            if let icon = app.icon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .frame(width: 34, height: 34)
+                    .padding(4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(Color.white.opacity(isHovered ? 0.12 : 0))
+                    )
             }
-            .frame(width: 72)
         }
         .buttonStyle(.plain)
         .scaleEffect(isHovered ? 1.08 : 1)
         .animation(.spring(response: 0.2), value: isHovered)
         .onHover { isHovered = $0 }
+        .help(app.localizedName ?? "App")
         .accessibilityLabel(app.localizedName ?? "App")
     }
 }
@@ -168,21 +143,27 @@ struct AppURLIconButton: View {
         Button {
             NSWorkspace.shared.open(url)
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 5) {
                 Image(nsImage: icon)
                     .resizable()
                     .frame(width: 42, height: 42)
+                    .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
                 Text(url.deletingPathExtension().lastPathComponent)
-                    .font(.notch(size: 10))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                    .font(.notch(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
-                    .frame(height: 24)
+                    .frame(height: 26, alignment: .top)
             }
-            .frame(width: 72)
+            .frame(width: 78)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.white.opacity(isHovered ? 0.1 : 0))
+            )
         }
         .buttonStyle(.plain)
-        .scaleEffect(isHovered ? 1.08 : 1)
+        .scaleEffect(isHovered ? 1.04 : 1)
         .animation(.spring(response: 0.2), value: isHovered)
         .onHover { isHovered = $0 }
         .accessibilityLabel(url.deletingPathExtension().lastPathComponent)

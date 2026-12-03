@@ -255,23 +255,22 @@ struct PermissionPromptView: View {
     let title: String
     let message: String
     let action: () -> Void
+    @Environment(\.notchAccent) private var tint
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.notch(size: 36))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-            Text(title)
-                .font(.notch(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-            Text(message)
-                .font(.notch(size: 12))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-            Button("Grant Access", action: action)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            NotchEmptyState(systemName: icon, title: title, message: message, tint: tint)
+                .frame(maxHeight: 140)
+            Button(action: action) {
+                Text("Allow Access")
+                    .font(.notch(size: 12, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 16)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.white))
+                    .shadow(color: tint.opacity(0.5), radius: 8)
+            }
+            .buttonStyle(PressableButtonStyle())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -282,20 +281,24 @@ struct PermissionDeniedView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "lock.slash")
-                .font(.notch(size: 36))
-                .foregroundStyle(.red.opacity(0.6))
-            Text("Permission Denied")
-                .font(.notch(size: 14, weight: .semibold))
-                .foregroundStyle(.white)
-            Text("Please grant access in System Settings.")
-                .font(.notch(size: 12))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-            Button("Open System Settings") {
+            NotchEmptyState(
+                systemName: "lock.fill",
+                title: "Access is turned off",
+                message: "Allow Mac Notch in System Settings to use this tab.",
+                tint: NotchTab.calendar.accent
+            )
+            .frame(maxHeight: 140)
+            Button {
                 PermissionManager.shared.openSystemSettings(for: pane)
+            } label: {
+                Text("Open System Settings")
+                    .font(.notch(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .frame(height: 30)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .buttonStyle(PressableButtonStyle())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

@@ -274,56 +274,71 @@ struct CloseStrip: View {
 struct InNotchSettingsView: View {
     @EnvironmentObject var appState: AppState
 
+    private var tint: Color { NotchTab.settings.accent }
+
     var body: some View {
         VStack(spacing: 8) {
-            HStack {
-                Text("Quick Preferences")
-                    .font(.notch(size: 13, weight: .semibold))
+            HStack(spacing: 10) {
+                IconBadge(systemName: "gearshape.fill", tint: tint)
+                Text("Quick Settings")
+                    .font(.notch(size: 14, weight: .bold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
                     SettingsWindowController.shared.show()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "macwindow")
-                        Text("Open Full Settings Window")
-                    }
-                    .font(.notch(size: 11, weight: .medium))
-                    .foregroundStyle(.blue)
+                    Label("All Settings", systemImage: "macwindow")
+                        .font(.notch(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .frame(height: 26)
+                        .background(Capsule().fill(Color.white.opacity(0.1)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 4)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
 
-            ScrollView {
-                VStack(spacing: 8) {
-                    HStack {
-                        Toggle("Music & Audio", isOn: $appState.musicEnabled)
-                        Spacer()
-                        Toggle("Clipboard History", isOn: $appState.clipboardEnabled)
-                    }
-                    HStack {
-                        Toggle("File Shelf", isOn: $appState.shelfEnabled)
-                        Spacer()
-                        Toggle("Timers & Focus", isOn: $appState.timersEnabled)
-                    }
-                    HStack {
-                        Toggle("Calendar Agenda", isOn: $appState.calendarEnabled)
-                        Spacer()
-                        Toggle("Weather", isOn: $appState.weatherEnabled)
-                    }
-                    HStack {
-                        Toggle("Keep Awake", isOn: $appState.keepAwakeEnabled)
-                        Spacer()
-                        Toggle("System Stats", isOn: $appState.systemStatsEnabled)
-                    }
+            ScrollView(showsIndicators: false) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    FeatureToggleTile(title: "Music", systemName: "music.note", tint: NotchTab.music.accent, isOn: $appState.musicEnabled)
+                    FeatureToggleTile(title: "Clipboard", systemName: "doc.on.clipboard", tint: NotchTab.clipboard.accent, isOn: $appState.clipboardEnabled)
+                    FeatureToggleTile(title: "File Shelf", systemName: "tray.2", tint: NotchTab.shelf.accent, isOn: $appState.shelfEnabled)
+                    FeatureToggleTile(title: "Timers", systemName: "timer", tint: NotchTab.timers.accent, isOn: $appState.timersEnabled)
+                    FeatureToggleTile(title: "Calendar", systemName: "calendar", tint: NotchTab.calendar.accent, isOn: $appState.calendarEnabled)
+                    FeatureToggleTile(title: "Weather", systemName: "cloud.sun.fill", tint: NotchTab.weather.accent, isOn: $appState.weatherEnabled)
+                    FeatureToggleTile(title: "System Stats", systemName: "cpu", tint: NotchTab.system.accent, isOn: $appState.systemStatsEnabled)
+                    FeatureToggleTile(title: "Keep Awake", systemName: "cup.and.saucer.fill", tint: NotchTab.notes.accent, isOn: $appState.keepAwakeEnabled)
                 }
-                .font(.notch(size: 11))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct FeatureToggleTile: View {
+    let title: String
+    let systemName: String
+    let tint: Color
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            IconBadge(systemName: systemName, tint: isOn ? tint : .white.opacity(0.6), size: 26)
+            Text(title)
+                .font(.notch(size: 12, weight: .semibold))
+                .foregroundStyle(isOn ? .white : .white.opacity(notchTextOpacity(0.65)))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Toggle(title, isOn: $isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(tint)
+        }
+        .notchCard(tint: isOn ? tint : nil, padding: 9, cornerRadius: 14)
+        .animation(.easeInOut(duration: 0.2), value: isOn)
     }
 }

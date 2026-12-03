@@ -246,8 +246,18 @@ private let browserMediaSnapshotJavaScript = #"""
     // Streaming sites usually expose audio/video in the document and publish
     // Media Session metadata. Do not recursively walk every shadow tree here:
     // YouTube pages are large, and this script runs once per polling cycle.
+    // Silent or short looping media (muted autoplay previews, game thumbnails,
+    // ad clips) is not "now playing". Only known streaming sites and pages
+    // that publish Media Session metadata get the benefit of the doubt.
+    var trustedSite = /(^|\.)(youtube\.com|spotify\.com|music\.apple\.com|podcasts\.apple\.com|soundcloud\.com|deezer\.com|tidal\.com|amazon\.[a-z.]+|netflix\.com|disneyplus\.com|primevideo\.com|twitch\.tv|vimeo\.com|bandcamp\.com|mixcloud\.com)$/.test(host);
+    var publishesMetadata = !!(metadata && (metadata.title || metadata.artist));
     var elements = mediaElements.filter(function(media){
-        return !media.ended;
+        if (media.ended) return false;
+        if (youtubeVideo && media === youtubeVideo) return true;
+        if (media.muted || media.volume === 0) return false;
+        if (trustedSite || publishesMetadata) return true;
+        var length = media.duration;
+        return !Number.isFinite(length) || length >= 30;
     });
     var active = elements.find(function(media){ return !media.paused; })
         || elements.find(function(media){ return media.currentTime > 0; })

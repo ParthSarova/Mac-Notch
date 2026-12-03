@@ -11,34 +11,51 @@ struct CameraView: View {
         Group {
             switch vm.permissionStatus {
             case .authorized:
-                ZStack {
+                ZStack(alignment: .bottom) {
                     if let preview = vm.previewLayer {
                         CameraPreviewView(layer: preview)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     } else {
-                        ProgressView("Starting camera…")
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    // Device picker
-                    VStack {
+                    HStack(spacing: 8) {
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(NotchTab.calendar.accent)
+                                .frame(width: 6, height: 6)
+                            Text("Mirror")
+                                .font(.notch(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Capsule().fill(.ultraThinMaterial))
+                        .accessibilityHidden(true)
                         Spacer()
-                        HStack {
-                            Spacer()
+                        if vm.devices.count > 1 {
                             Picker("Camera", selection: $vm.selectedDeviceID) {
                                 ForEach(vm.devices, id: \.uniqueID) { dev in
                                     Text(dev.localizedName).tag(dev.uniqueID)
                                 }
                             }
                             .labelsHidden()
-                            .frame(width: 160)
-                            .padding(6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8).fill(.ultraThinMaterial)
-                            )
-                            .padding(10)
+                            .fixedSize()
+                            .padding(.horizontal, 6)
+                            .frame(height: 26)
+                            .background(Capsule().fill(.ultraThinMaterial))
                         }
                     }
+                    .padding(10)
                 }
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 0.8)
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 4)
             case .notDetermined:
                 PermissionPromptView(
                     icon: "camera",
