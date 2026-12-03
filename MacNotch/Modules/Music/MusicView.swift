@@ -71,17 +71,9 @@ struct MusicView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     if let source = media.appName {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(palette.primary.color)
-                                .frame(width: 6, height: 6)
-                                .shadow(color: palette.primary.color, radius: 3)
-                            Text(source.uppercased())
-                                .font(.notch(size: 10, weight: .bold, design: .rounded))
-                                .tracking(1.2)
-                                .foregroundStyle(palette.primary.color)
-                                .lineLimit(1)
-                        }
+                        // The source name wins over the volume control when space is tight.
+                        SourceLabel(media: media, source: source, palette: palette)
+                            .layoutPriority(1)
                     }
                     Spacer(minLength: 8)
                     if media.sourceVolume != nil {
@@ -160,47 +152,217 @@ struct MusicView: View {
     }
 }
 
+/// Where the media is playing. When more than one player has media, it opens a
+/// list to choose which one Now Playing controls.
+private struct SourceLabel: View {
+    @ObservedObject var media: MediaRemoteService
+    let source: String
+    let palette: MediaArtworkPalette
+    @State private var showsPicker = false
+
+    private var otherSources: Int { max(media.mediaSources.count - 1, 0) }
+    private var isSwitchable: Bool { otherSources > 0 || media.pinnedSourceID != nil }
+
+    var body: some View {
+        let label = HStack(spacing: 6) {
+            Circle()
+                .fill(palette.primary.color)
+                .frame(width: 6, height: 6)
+                .shadow(color: palette.primary.color, radius: 3)
+            Text(source.uppercased())
+                .font(.notch(size: 10, weight: .bold, design: .rounded))
+                .tracking(1.2)
+                .foregroundStyle(palette.primary.color)
+                .lineLimit(1)
+                .fixedSize()
+            if isSwitchable {
+                if media.pinnedSourceID != nil {
+                    Image(systemName: "pin.fill")
+                        .font(.notch(size: 8, weight: .bold))
+                        .foregroundStyle(palette.primary.color)
+                }
+                if otherSources > 0 {
+                    Text("+\(otherSources)")
+                        .font(.notch(size: 10, weight: .bold, design: .rounded))
+                        .fixedSize()
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 5)
+                        .frame(height: 15)
+                        .background(Capsule().fill(palette.primary.color))
+                }
+                Image(systemName: "chevron.down")
+                    .font(.notch(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+            }
+        }
+
+        if isSwitchable {
+            Button { showsPicker.toggle() } label: {
+                label
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.white.opacity(showsPicker ? 0.12 : 0.06)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Choose which player to control")
+            .accessibilityLabel("Playing in \(source). \(otherSources) other players. Choose which to control")
+            .popover(isPresented: $showsPicker, arrowEdge: .bottom) {
+                SourcePickerList(media: media) { showsPicker = false }
+            }
+            .onDisappear { showsPicker = false }
+        } else {
+            label
+        }
+    }
+}
+
+private struct SourcePickerList: View {
+    @ObservedObject var media: MediaRemoteService
+    let dismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Control")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+                .padding(.bottom, 2)
+
+            ForEach(media.mediaSources) { option in
+                row(
+                    icon: option.isPlaying ? "play.fill" : "pause.fill",
+                    title: option.site,
+                    subtitle: option.title,
+                    isSelected: option.id == media.currentSourceID
+                ) {
+                    media.selectSource(option.id)
+                    dismiss()
+                }
+            }
+
+            Divider().padding(.vertical, 4)
+
+            row(
+                icon: "arrow.triangle.2.circlepath",
+                title: "Follow what’s playing",
+                subtitle: "Switch automatically",
+                isSelected: media.pinnedSourceID == nil
+            ) {
+                media.selectSource(nil)
+                dismiss()
+            }
+            .padding(.bottom, 6)
+        }
+        .frame(width: 290)
+        .onAppear { media.refreshSourceList(force: true) }
+    }
+
+    private func row(icon: String, title: String, subtitle: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 16)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 /// Volume of just the playing player (Spotify or the browser tab), separate
 /// from the Mac's volume. The speaker button mutes and restores it.
 private struct SourceVolumeControl: View {
     @ObservedObject var media: MediaRemoteService
     let palette: MediaArtworkPalette
     @State private var restoreLevel: Double = 0.6
+    @State private var showsSlider = false
 
     private var playerName: String { media.appName ?? "this player" }
+    private var level: Double { media.sourceVolume ?? 0 }
 
     var body: some View {
-        let level = media.sourceVolume ?? 0
-        HStack(spacing: 6) {
-            Button {
-                if level > 0.001 {
-                    restoreLevel = level
-                    media.setSourceVolume(0)
-                } else {
-                    media.setSourceVolume(max(restoreLevel, 0.1))
-                }
-            } label: {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                muteButton
+                slider.frame(width: 78)
+            }
+            // Narrow layouts (lyrics showing): a speaker button that opens the slider.
+            Button { showsSlider.toggle() } label: {
                 Image(systemName: symbol(for: level))
                     .font(.notch(size: 11, weight: .semibold))
                     .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
-                    .frame(width: 16)
-                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 24, height: 20)
+                    .background(Capsule().fill(Color.white.opacity(showsSlider ? 0.12 : 0.06)))
             }
             .buttonStyle(.plain)
-            .help(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
-            .accessibilityLabel(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
-
-            Slider(
-                value: Binding(get: { media.sourceVolume ?? 0 }, set: { media.setSourceVolume($0) }),
-                in: 0...1
-            )
-            .controlSize(.mini)
-            .tint(palette.primary.color)
-            .frame(width: 78)
-            .accessibilityLabel("\(playerName) volume")
-            .accessibilityValue("\(Int((level * 100).rounded())) percent")
+            .help("\(playerName) volume")
+            .accessibilityLabel("\(playerName) volume, \(Int((level * 100).rounded())) percent")
+            .popover(isPresented: $showsSlider, arrowEdge: .bottom) {
+                HStack(spacing: 8) {
+                    muteButton
+                    slider.frame(width: 150)
+                    Text("\(Int((level * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .frame(width: 34, alignment: .trailing)
+                }
+                .padding(10)
+            }
         }
         .help("Volume for \(playerName) only; your Mac's volume doesn't change")
+        .onDisappear { showsSlider = false }
+    }
+
+    private var muteButton: some View {
+        Button {
+            if level > 0.001 {
+                restoreLevel = level
+                media.setSourceVolume(0)
+            } else {
+                media.setSourceVolume(max(restoreLevel, 0.1))
+            }
+        } label: {
+            Image(systemName: symbol(for: level))
+                .font(.notch(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
+                .frame(width: 16)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .help(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
+        .accessibilityLabel(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
+    }
+
+    private var slider: some View {
+        Slider(
+            value: Binding(get: { media.sourceVolume ?? 0 }, set: { media.setSourceVolume($0) }),
+            in: 0...1
+        )
+        .controlSize(.mini)
+        .tint(palette.primary.color)
+        .accessibilityLabel("\(playerName) volume")
+        .accessibilityValue("\(Int((level * 100).rounded())) percent")
     }
 
     private func symbol(for level: Double) -> String {

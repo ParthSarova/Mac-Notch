@@ -191,6 +191,22 @@ private struct MediaSnapshot: Decodable {
     /// Player volume, 0...1, when the source reports it.
     var volume: Double? = nil
     var browserBundleIdentifier: String? = nil
+    /// "windowID:tabID" (Chromium) or "windowID:tabIndex" (Safari) of the tab
+    /// the snapshot came from, so commands can address it directly.
+    var location: String? = nil
+}
+
+/// A player the user can choose to control in Now Playing.
+struct MediaSourceOption: Identifiable, Equatable {
+    let id: String
+    let site: String
+    let title: String
+    let isPlaying: Bool
+}
+
+private func sourceID(for snapshot: MediaSnapshot) -> String {
+    guard snapshot.url != nil else { return "spotify" }
+    return "\(snapshot.browserBundleIdentifier ?? "browser")#\(snapshot.location ?? snapshot.url ?? "")"
 }
 
 private struct MediaQueryOutcome {
@@ -484,9 +500,12 @@ func runAppleScriptDescriptor(_ source: String) -> NSAppleEventDescriptor? {
     return error == nil ? result : nil
 }
 
-/// Must be called on `appleScriptQueue`.
-private func runAppleScript(_ source: String, includeErrorDetails: Bool = false) -> String? {
-    guard let appleScript = compiledAppleScript(source) else {
+/// Must be called on `appleScriptQueue`. Pass `cache: false` for one-off scripts
+/// that embed changing values (volume levels, seek positions) so they don't
+/// push the long-lived polling scripts out of the compile cache.
+private func runAppleScript(_ source: String, includeErrorDetails: Bool = false, cache: Bool = true) -> String? {
+    let uncached: NSAppleScript? = cache ? nil : NSAppleScript(source: source)
+    guard let appleScript = uncached ?? (cache ? compiledAppleScript(source) : nil) else {
         return includeErrorDetails
             ? "ERROR|compile|The browser automation script could not be compiled."
             : nil
@@ -512,8 +531,13 @@ private func escapeAppleScriptString(_ value: String) -> String {
         .replacingOccurrences(of: "\n", with: "\\n")
 }
 
-private func mediaResult(from value: String?) -> MediaSnapshot? {
-    guard let value else { return nil }
+private func mediaResult(from rawValue: String?) -> MediaSnapshot? {
+    guard var value = rawValue else { return nil }
+    var location: String?
+    if let marker = value.range(of: "\n@", options: .backwards) {
+        location = String(value[marker.upperBound...])
+        value = String(value[..<marker.lowerBound])
+    }
     let json: Substring
     if value.hasPrefix("PLAYING|") {
         json = value.dropFirst("PLAYING|".count)
@@ -522,8 +546,10 @@ private func mediaResult(from value: String?) -> MediaSnapshot? {
     } else {
         return nil
     }
-    guard let data = String(json).data(using: .utf8) else { return nil }
-    return try? JSONDecoder().decode(MediaSnapshot.self, from: data)
+    guard let data = String(json).data(using: .utf8),
+          var snapshot = try? JSONDecoder().decode(MediaSnapshot.self, from: data) else { return nil }
+    snapshot.location = location
+    return snapshot
 }
 
 private func runningYouTubeMusicBundleIdentifiers() -> [String] {
@@ -590,9 +616,19 @@ private func browserQueryScript(for target: BrowserTarget, scanBackgroundTabs: B
     let javascriptCommand = target.isSafari
         ? "do JavaScript (\"\(javascript)\") in browserTab"
         : "execute tab queryTabIndex of window windowIndex javascript (\"\(javascript)\")"
+    let locationExpression = target.isSafari
+        ? "((id of browserWindow) as text) & \":\" & ((index of browserTab) as text)"
+        : "((id of window windowIndex) as text) & \":\" & ((id of tab queryTabIndex of window windowIndex) as text)"
     let inspectTab = """
     try
         set mediaState to \(javascriptCommand)
+        if class of mediaState is text then
+            if mediaState starts with "PLAYING|" or mediaState starts with "PAUSED|" then
+                try
+                    set mediaState to mediaState & linefeed & "@" & \(locationExpression)
+                end try
+            end if
+        end if
         if mediaState starts with "PLAYING|" then
             if playingResult is "" then set playingResult to mediaState
         else if mediaState starts with "PAUSED|" then
@@ -875,6 +911,100 @@ private func bringRunningAppForward(bundleIdentifier: String) -> Bool {
     return true
 }
 
+/// Runs `javascript` in one known tab: a single Apple Event instead of walking
+/// every window and tab comparing URLs. Returns the result as text.
+private func browserDirectScript(for target: BrowserTarget, location: String, javascript: String) -> String? {
+    let parts = location.split(separator: ":")
+    guard parts.count == 2, let windowID = Int(parts[0]), let tabReference = Int(parts[1]) else { return nil }
+    let escaped = escapeAppleScriptString(javascript)
+    let command = target.isSafari
+        ? "set scriptResult to do JavaScript (\"\(escaped)\") in tab \(tabReference) of window id \(windowID)"
+        : "set scriptResult to execute (tab id \(tabReference) of window id \(windowID)) javascript (\"\(escaped)\")"
+    return """
+    set scriptResult to ""
+    using terms from application "\(target.terminologyApplication)"
+        tell application \(target.applicationTarget)
+            \(command)
+        end tell
+    end using terms from
+    try
+        return scriptResult as text
+    on error
+        return ""
+    end try
+    """
+}
+
+/// Lists every tab with media, as records separated by ASCII 30, each in the
+/// same "STATE|json\n@location" form the polling script returns.
+private func browserListScript(for target: BrowserTarget) -> String {
+    let javascript = escapeAppleScriptString(browserMediaSnapshotJavaScript)
+    let runInTab = target.isSafari
+        ? "set mediaState to do JavaScript (\"\(javascript)\") in tab tabIndex of window windowIndex"
+        : "set mediaState to execute tab tabIndex of window windowIndex javascript (\"\(javascript)\")"
+    let locationExpression = target.isSafari
+        ? "((id of window windowIndex) as text) & \":\" & (tabIndex as text)"
+        : "((id of window windowIndex) as text) & \":\" & ((id of tab tabIndex of window windowIndex) as text)"
+    return """
+    set listing to ""
+    set separator to character id 30
+    using terms from application "\(target.terminologyApplication)"
+        try
+            tell application \(target.applicationTarget)
+                repeat with windowIndex from 1 to count of windows
+                    repeat with tabIndex from 1 to count of tabs of window windowIndex
+                        try
+                            \(runInTab)
+                            if class of mediaState is text then
+                                if mediaState starts with "PLAYING|" or mediaState starts with "PAUSED|" then
+                                    set listing to listing & mediaState & linefeed & "@" & \(locationExpression) & separator
+                                end if
+                            end if
+                        end try
+                    end repeat
+                end repeat
+            end tell
+        end try
+    end using terms from
+    return listing
+    """
+}
+
+/// Every media source that is playing (plus paused ones), across Spotify and browsers.
+private func queryAllMediaSources() -> [MediaSnapshot] {
+    var sources: [MediaSnapshot] = []
+    if let spotify = querySpotifyApp() { sources.append(spotify) }
+    for target in browserTargets() where !target.bundleIdentifier.hasPrefix("com.google.Chrome.app.") {
+        guard let listing = runAppleScript(browserListScript(for: target)) else { continue }
+        for record in listing.components(separatedBy: "\u{1E}") where !record.isEmpty {
+            guard var snapshot = mediaResult(from: record) else { continue }
+            snapshot.browserBundleIdentifier = target.bundleIdentifier
+            sources.append(snapshot)
+        }
+    }
+    return sources
+}
+
+/// Re-reads one known tab (a pinned source).
+private func queryBrowserSource(target: BrowserTarget, location: String) -> MediaSnapshot? {
+    guard let script = browserDirectScript(for: target, location: location, javascript: browserMediaSnapshotJavaScript),
+          let result = runAppleScript(script) else { return nil }
+    guard var snapshot = mediaResult(from: result + "\n@" + location) else { return nil }
+    snapshot.browserBundleIdentifier = target.bundleIdentifier
+    return snapshot
+}
+
+private func browserTarget(bundleIdentifier: String?) -> BrowserTarget? {
+    guard let bundleIdentifier, !bundleIdentifier.hasPrefix("com.google.Chrome.app.") else { return nil }
+    return browserTargets().first { $0.bundleIdentifier == bundleIdentifier }
+}
+
+/// Small, self-contained volume script (no shared helper code), cheap to compile.
+private func volumeJavaScript(_ level: Double) -> String {
+    let value = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), min(max(level, 0), 1))
+    return "(function(){var l=\(value);var p=document.querySelector('#movie_player');if(p&&typeof p.setVolume==='function'){p.setVolume(Math.round(l*100));if(l>0&&typeof p.unMute==='function')p.unMute();if(l===0&&typeof p.mute==='function')p.mute();return true;}var m=Array.from(document.querySelectorAll('audio,video')).filter(function(e){return !e.ended;});var a=m.find(function(e){return !e.paused;})||m.find(function(e){return e.currentTime>0;})||m[0];if(!a)return false;a.volume=l;a.muted=l===0;return true;})()"
+}
+
 private func browserCommandJavaScript(
     _ command: BrowserMediaCommand,
     position: TimeInterval? = nil
@@ -1081,6 +1211,11 @@ final class MediaRemoteService: ObservableObject {
     @Published var detectionHint: String?
     /// Volume of the player that is playing (0...1), or nil when it can't be set.
     @Published private(set) var sourceVolume: Double?
+    /// Players that have media right now, for choosing which one to control.
+    @Published private(set) var mediaSources: [MediaSourceOption] = []
+    /// The source being controlled, and whether the user pinned it.
+    @Published private(set) var currentSourceID: String?
+    @Published private(set) var pinnedSourceID: String?
     @Published var mediaCommandStatus: String?
 
     private var cancellables = Set<AnyCancellable>()
@@ -1112,6 +1247,14 @@ final class MediaRemoteService: ObservableObject {
     private var volumeCommandInFlight = false
     private var pendingVolume: Double?
     private var lastVolumeChangeAt = Date.distantPast
+    /// Window/tab of the current browser source, for one-step commands.
+    private var currentSourceLocation: String?
+    /// Every source seen in the last listing, keyed by `MediaSourceOption.id`.
+    private var listedSnapshots: [String: MediaSnapshot] = [:]
+    private var sourceListingInFlight = false
+    private var lastSourceListingAt = Date.distantPast
+    /// Source the user chose to control; nil follows whatever is playing.
+    private var pinnedSnapshot: MediaSnapshot?
 
     private init() {
         // Don't start Apple Events or publish observable state while Swift's static
@@ -1198,7 +1341,10 @@ final class MediaRemoteService: ObservableObject {
     func setInteractive(_ interactive: Bool) {
         guard isInteractive != interactive else { return }
         isInteractive = interactive
-        if interactive { refresh() }
+        if interactive {
+            refresh()
+            refreshSourceList(force: true)
+        }
         schedulePoll()
     }
 
@@ -1218,6 +1364,7 @@ final class MediaRemoteService: ObservableObject {
             guard let self else { return }
             self.pollWorkItem = nil
             self.refreshNowPlaying()
+            if self.isInteractive { self.refreshSourceList() }
             self.schedulePoll()
         }
         pollWorkItem = workItem
@@ -1249,6 +1396,10 @@ final class MediaRemoteService: ObservableObject {
         }
         browserQueryInFlight = true
         let queryGeneration = mediaCommandGeneration
+        if let pinned = pinnedSnapshot {
+            refreshPinnedSource(pinned, queryGeneration: queryGeneration, queueIfBusy: queueIfBusy)
+            return
+        }
         browserAutomationQueue.async { [weak self] in
             let result = queryCurrentMedia()
             DispatchQueue.main.async {
@@ -1288,8 +1439,108 @@ final class MediaRemoteService: ObservableObject {
         }
     }
 
+    /// While the user has chosen a source, re-read only that one (one Apple Event).
+    /// If it has gone away, return to following whatever is playing.
+    private func refreshPinnedSource(_ pinned: MediaSnapshot, queryGeneration: Int, queueIfBusy: Bool) {
+        let target = browserTarget(bundleIdentifier: pinned.browserBundleIdentifier)
+        let location = pinned.location
+        let isSpotify = pinned.url == nil
+        browserAutomationQueue.async { [weak self] in
+            let snapshot: MediaSnapshot?
+            if isSpotify {
+                snapshot = querySpotifyApp()
+            } else if let target, let location {
+                snapshot = queryBrowserSource(target: target, location: location)
+            } else {
+                snapshot = nil
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.browserQueryInFlight = false
+                let refreshPending = self.refreshPendingAfterCurrentQuery
+                self.refreshPendingAfterCurrentQuery = false
+                guard self.pinnedSnapshot.map(sourceID(for:)) == sourceID(for: pinned) else {
+                    self.refreshNowPlaying()
+                    return
+                }
+                guard self.mediaCommandGeneration == queryGeneration else {
+                    self.refreshNowPlaying()
+                    return
+                }
+                if let snapshot {
+                    self.pinnedSnapshot = snapshot
+                    self.applyMediaSnapshot(snapshot)
+                    self.detectionHint = nil
+                } else {
+                    self.selectSource(nil)
+                }
+                if refreshPending { self.refreshNowPlaying() }
+            }
+        }
+    }
+
+    // MARK: - Choosing the source
+
+    /// Pins the given source (from `mediaSources`), or follows whatever is playing when nil.
+    func selectSource(_ id: String?) {
+        mediaCommandGeneration += 1
+        if let id, let snapshot = listedSnapshots[id] {
+            pinnedSnapshot = snapshot
+            pinnedSourceID = id
+            applyMediaSnapshot(snapshot)
+        } else {
+            pinnedSnapshot = nil
+            pinnedSourceID = nil
+        }
+        refreshNowPlaying(queueIfBusy: true)
+    }
+
+    /// Lists every player with media. Runs while the Now Playing panel is open,
+    /// since it executes the detection script in every tab.
+    func refreshSourceList(force: Bool = false) {
+        guard !sourceListingInFlight,
+              force || Date().timeIntervalSince(lastSourceListingAt) >= 8 else { return }
+        // A listing runs the detection script in every tab; don't make volume
+        // changes queue behind it while the slider is being dragged.
+        guard force || (Date().timeIntervalSince(lastVolumeChangeAt) > 3 && !volumeCommandInFlight) else { return }
+        sourceListingInFlight = true
+        lastSourceListingAt = Date()
+        browserAutomationQueue.async { [weak self] in
+            let snapshots = queryAllMediaSources()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.sourceListingInFlight = false
+                var byID: [String: MediaSnapshot] = [:]
+                for snapshot in snapshots where byID[sourceID(for: snapshot)] == nil {
+                    byID[sourceID(for: snapshot)] = snapshot
+                }
+                self.listedSnapshots = byID
+                // Playing sources first, then paused ones (so they can be resumed).
+                let options = byID.map { id, snapshot in
+                    MediaSourceOption(
+                        id: id,
+                        site: snapshot.site,
+                        title: snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines),
+                        isPlaying: snapshot.isPlaying
+                    )
+                }
+                .sorted { lhs, rhs in
+                    if (lhs.id == self.currentSourceID) != (rhs.id == self.currentSourceID) {
+                        return lhs.id == self.currentSourceID
+                    }
+                    if lhs.isPlaying != rhs.isPlaying { return lhs.isPlaying }
+                    return lhs.site.localizedCaseInsensitiveCompare(rhs.site) == .orderedAscending
+                }
+                .prefix(6)
+                .map { $0 }
+                if options != self.mediaSources { self.mediaSources = options }
+            }
+        }
+    }
+
     private func scheduleBackgroundBrowserQueryIfNeeded() {
-        guard !backgroundBrowserQueryInFlight,
+        guard pinnedSnapshot == nil,
+              !backgroundBrowserQueryInFlight,
               Date().timeIntervalSince(lastBackgroundBrowserQueryAt) >= backgroundBrowserQueryInterval else { return }
         backgroundBrowserQueryInFlight = true
         lastBackgroundBrowserQueryAt = Date()
@@ -1303,7 +1554,8 @@ final class MediaRemoteService: ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.backgroundBrowserQueryInFlight = false
-                guard self.mediaCommandGeneration == commandGeneration,
+                guard self.pinnedSnapshot == nil,
+                      self.mediaCommandGeneration == commandGeneration,
                       self.trackGeneration == observedTrackGeneration,
                       self.currentTrackIdentity == observedTrackIdentity,
                       self.currentBrowserURL == observedBrowserURL,
@@ -1408,6 +1660,10 @@ final class MediaRemoteService: ObservableObject {
         pendingTrackProgress = nil
         consecutiveBrowserMisses = 0
         sourceVolume = nil
+        currentSourceLocation = nil
+        currentSourceID = nil
+        pinnedSnapshot = nil
+        pinnedSourceID = nil
         stopPositionTimer()
     }
 
@@ -1426,7 +1682,8 @@ final class MediaRemoteService: ObservableObject {
             position: sanitizedTime(rawSnapshot.position),
             duration: sanitizedTime(rawSnapshot.duration, allowZero: false),
             volume: rawSnapshot.volume.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil },
-            browserBundleIdentifier: rawSnapshot.browserBundleIdentifier
+            browserBundleIdentifier: rawSnapshot.browserBundleIdentifier,
+            location: rawSnapshot.location
         )
         let resolvedTitle = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !resolvedTitle.isEmpty else { return }
@@ -1501,6 +1758,9 @@ final class MediaRemoteService: ObservableObject {
         }
         if isPlaying != snapshot.isPlaying { isPlaying = snapshot.isPlaying }
         if appName != snapshot.site { appName = snapshot.site }
+        currentSourceLocation = snapshot.url == nil ? nil : snapshot.location
+        let newSourceID = sourceID(for: snapshot)
+        if currentSourceID != newSourceID { currentSourceID = newSourceID }
         // Don't let a poll taken mid-drag pull the slider back.
         if Date().timeIntervalSince(lastVolumeChangeAt) > 2.5, pendingVolume == nil, !volumeCommandInFlight {
             let reported = snapshot.volume
@@ -1760,17 +2020,36 @@ final class MediaRemoteService: ObservableObject {
         let targets = browserTargets().sorted { lhs, rhs in
             (lhs.bundleIdentifier == preferredBundleIdentifier) && (rhs.bundleIdentifier != preferredBundleIdentifier)
         }
+        let directTarget = browserTarget(bundleIdentifier: currentBrowserBundleIdentifier)
+        let location = currentSourceLocation
+        let usesChangingValue = command == .seek || command == .volume
         browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
             var commandSucceeded = false
             var lastCommandResult = "no-browser-target"
-            for target in targets {
+            // Fast path: one Apple Event to the tab we know is playing.
+            if let directTarget, let location,
+               let script = browserDirectScript(
+                   for: directTarget,
+                   location: location,
+                   javascript: browserCommandJavaScript(command, position: position)
+               ) {
+                let result = runAppleScript(script, cache: !usesChangingValue) ?? ""
+                let succeeded = result == "true"
+                    || ["play-requested", "pause-requested", "paused:true", "playing:true"].contains { result.hasPrefix($0) }
+                if succeeded {
+                    commandSucceeded = true
+                    lastCommandResult = "\(directTarget.terminologyApplication): sent|\(result)"
+                }
+            }
+            for target in targets where !commandSucceeded {
                 let script = browserCommandScript(
                     for: target,
                     matchingURL: matchingURL,
                     javascript: browserCommandJavaScript(command, position: position),
                     applyToAllMatches: command == .play || command == .pause
                 )
-                let result = runAppleScript(script, includeErrorDetails: true) ?? "ERROR|unknown|No result returned."
+                let result = runAppleScript(script, includeErrorDetails: true, cache: !usesChangingValue)
+                    ?? "ERROR|unknown|No result returned."
                 lastCommandResult = "\(target.terminologyApplication): \(result)"
                 if result.hasPrefix("sent|") {
                     commandSucceeded = true
@@ -1813,8 +2092,19 @@ final class MediaRemoteService: ObservableObject {
         guard mediaCommandGeneration == commandGeneration,
               currentTrackIdentity == sourceTrackIdentity else { return }
 
+        // Re-read the tab we sent the skip to; it may be a background tab.
+        let directTarget = browserTarget(bundleIdentifier: currentBrowserBundleIdentifier)
+        let location = currentSourceLocation
         browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
-            let result = queryBrowserMedia(scanBackgroundTabs: false)
+            let result: MediaQueryOutcome
+            if let directTarget, let location {
+                result = MediaQueryOutcome(
+                    snapshot: queryBrowserSource(target: directTarget, location: location),
+                    browserError: nil
+                )
+            } else {
+                result = queryBrowserMedia(scanBackgroundTabs: false)
+            }
             DispatchQueue.main.async {
                 guard let self,
                       self.mediaCommandGeneration == commandGeneration,
@@ -1903,18 +2193,28 @@ final class MediaRemoteService: ObservableObject {
 
         if let url = currentBrowserURL {
             let source = currentBrowserBundleIdentifier
+            let directTarget = browserTarget(bundleIdentifier: source)
+            let location = currentSourceLocation
             let targets = browserTargets()
                 .filter { !$0.bundleIdentifier.hasPrefix("com.google.Chrome.app.") }
                 .sorted { ($0.bundleIdentifier == source) && ($1.bundleIdentifier != source) }
             volumeCommandInFlight = true
-            let javascript = browserCommandJavaScript(.volume, position: level)
+            let javascript = volumeJavaScript(level)
             browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
-                for target in targets {
-                    let result = runAppleScript(
-                        browserCommandScript(for: target, matchingURL: url, javascript: javascript),
-                        includeErrorDetails: true
-                    ) ?? ""
-                    if result.hasPrefix("sent|") { break }
+                // One Apple Event straight to the known tab; search only as a fallback.
+                if let directTarget, let location,
+                   let script = browserDirectScript(for: directTarget, location: location, javascript: javascript),
+                   runAppleScript(script, cache: false) == "true" {
+                    // Done.
+                } else {
+                    for target in targets {
+                        let result = runAppleScript(
+                            browserCommandScript(for: target, matchingURL: url, javascript: javascript),
+                            includeErrorDetails: true,
+                            cache: false
+                        ) ?? ""
+                        if result.hasPrefix("sent|") { break }
+                    }
                 }
                 DispatchQueue.main.async {
                     self?.volumeCommandInFlight = false
