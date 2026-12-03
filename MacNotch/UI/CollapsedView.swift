@@ -63,8 +63,8 @@ final class PillPresentation: ObservableObject {
 enum PillMetrics {
     /// Width of each "wing" beside the hardware notch.
     static let wingWidth: CGFloat = 60
-    /// Extra height below the notch row for the glowing progress strip.
-    static let stripHeight: CGFloat = 6
+    /// Extra height below the notch row (none: progress is drawn around the thumbnail).
+    static let stripHeight: CGFloat = 0
     /// Extra height while peeking at a new song.
     static let peekHeight: CGFloat = 50
     static let rowHeightWithoutNotch: CGFloat = 30
@@ -149,13 +149,6 @@ struct NowPlayingActivityView: View {
             }
             .padding(.horizontal, inset)
 
-            if mode == .music && !pill.isSlim {
-                progressStrip
-                    .frame(height: 2.5)
-                    .padding(.horizontal, NotchMetrics.collapsedShoulder + 20)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .padding(.bottom, 1.5)
-            }
         }
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
@@ -176,8 +169,12 @@ struct NowPlayingActivityView: View {
                 .foregroundStyle(NotchTab.system.accent)
                 .shadow(color: NotchTab.system.accent.opacity(0.6), radius: 5)
         case .music:
-            // While peeking, the larger artwork below takes over.
-            PillArtwork(artwork: media.artwork, palette: media.artworkPalette, size: 22)
+            // Progress runs around the thumbnail; while peeking the larger artwork below takes over.
+            PillArtwork(artwork: media.artwork, palette: media.artworkPalette, size: 20)
+                .padding(3.5)
+                .overlay {
+                    ArtworkProgressBorder(progress: progress, palette: media.artworkPalette, cornerRadius: 7.5)
+                }
                 .opacity(pill.isPeeking ? 0 : 1)
         case .timer:
             Image(systemName: "timer")
@@ -237,22 +234,6 @@ struct NowPlayingActivityView: View {
         .frame(height: 38)
     }
 
-    private var progressStrip: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
-                Capsule()
-                    .fill(LinearGradient(
-                        colors: [media.artworkPalette.secondary.color, media.artworkPalette.primary.color],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ))
-                    .frame(width: max(geometry.size.width * progress, 3))
-                    .shadow(color: media.artworkPalette.primary.color.opacity(0.9), radius: 3)
-            }
-        }
-    }
-
     private var accessibilityText: String {
         switch mode {
         case .call: return "\(callActivity.callAppName ?? "Call") call, \(callActivity.formattedDuration)"
@@ -268,6 +249,58 @@ struct NowPlayingActivityView: View {
             return String(format: "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
         }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+/// Rounded-square outline that starts at the top centre and runs clockwise, so
+/// trimming it shows playback progress around the thumbnail.
+private struct RoundedSquareTrack: Shape {
+    var cornerRadius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(cornerRadius, rect.width / 2, rect.height / 2)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r,
+                    startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r,
+                    startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r,
+                    startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r,
+                    startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct ArtworkProgressBorder: View {
+    let progress: CGFloat
+    let palette: MediaArtworkPalette
+    let cornerRadius: CGFloat
+
+    var body: some View {
+        let track = RoundedSquareTrack(cornerRadius: cornerRadius)
+        ZStack {
+            track.stroke(Color.white.opacity(0.16), lineWidth: 2)
+            track
+                .trim(from: 0, to: max(progress, 0.01))
+                .stroke(
+                    LinearGradient(
+                        colors: [palette.primary.color, palette.secondary.color],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                )
+                .shadow(color: palette.primary.color.opacity(0.8), radius: 2.5)
+        }
+        .padding(1)
+        .accessibilityHidden(true)
     }
 }
 
