@@ -3,44 +3,21 @@
 
 import SwiftUI
 
+
 struct ExpandedView: View {
     @EnvironmentObject var appState: AppState
-    @State private var searchText = ""
-    @StateObject private var media = MediaRemoteService.shared
-    @StateObject private var timer = TimerViewModel.shared
-    @StateObject private var clipboard = ClipboardStore.shared
-    @StateObject private var callActivity = CallActivityService.shared
 
     private var visibleTabs: [NotchTab] { appState.visibleTabs }
 
     var body: some View {
         VStack(spacing: 0) {
             // Spacer to clear the physical notch on MacBooks
-            if appState.hasPhysicalNotch {
-                Color.clear
-                    .frame(height: NotchDetector.notchHeight() + 12)
-            } else {
-                Color.clear
-                    .frame(height: 8)
-            }
+            Color.clear
+                .frame(height: appState.hasPhysicalNotch ? NotchDetector.notchHeight() + 8 : 8)
 
-            // Tab bar — fully visible below the notch!
-            TabBarView(tabs: visibleTabs, selected: $appState.activeTab)
-                .padding(.top, 2)
-
-            ActivityAndActionBar(
-                appState: appState,
-                media: media,
-                timer: timer,
-                clipboard: clipboard,
-                callActivity: callActivity
-            )
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-
-            Divider()
-                .background(Color.white.opacity(0.15))
-                .padding(.horizontal, 16)
+            NotchHeader(tabs: visibleTabs, selected: $appState.activeTab)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 4)
 
             // Module content
             ZStack {
@@ -60,11 +37,14 @@ struct ExpandedView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity)
             .animation(AnimationConstants.snappy, value: appState.activeTab)
 
             // Drag handle / close strip
             CloseStrip()
         }
+        .environment(\.notchAccent, appState.activeTab.accent)
+        .tint(appState.activeTab.accent)
         .overlay {
             CommandPaletteView()
                 .zIndex(10)
@@ -72,115 +52,103 @@ struct ExpandedView: View {
     }
 }
 
-// MARK: - Live glance cards and quick actions
-private struct ActivityAndActionBar: View {
-    @ObservedObject var appState: AppState
-    @ObservedObject var media: MediaRemoteService
-    @ObservedObject var timer: TimerViewModel
-    @ObservedObject var clipboard: ClipboardStore
-    @ObservedObject var callActivity: CallActivityService
+// MARK: - Header: tabs, live status chips, search
+private struct NotchHeader: View {
+    let tabs: [NotchTab]
+    @Binding var selected: NotchTab
+
+    var body: some View {
+        HStack(spacing: 8) {
+            TabBarView(tabs: tabs, selected: $selected)
+            LiveStatusChips(selected: $selected)
+            Button {
+                CommandPaletteService.shared.show()
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.notch(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
+            }
+            .buttonStyle(.plain)
+            .help("Search (⌘⇧P)")
+            .accessibilityLabel("Open command palette")
+        }
+        .frame(height: 40)
+    }
+}
+
+/// Small chips for things happening outside the current tab: a call, music
+/// playing while you're elsewhere, a running timer. Hidden when not relevant.
+private struct LiveStatusChips: View {
+    @Binding var selected: NotchTab
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject private var media = MediaRemoteService.shared
+    @ObservedObject private var timer = TimerViewModel.shared
+    @ObservedObject private var callActivity = CallActivityService.shared
 
     private var hasTimer: Bool {
-        if case .countdown = appState.currentTimerState { return true }
-        if case .pomodoro = appState.currentTimerState { return true }
-        return false
+        switch appState.currentTimerState {
+        case .countdown, .pomodoro: return true
+        default: return false
+        }
     }
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             if callActivity.isCallActive {
-                let callName = callActivity.callAppName ?? "Call"
-                callStatusCard(title: callName, detail: callActivity.formattedDuration)
-                    .help("Active \(callName) call")
-            }
-            if media.trackTitle != nil {
-                glanceCard(icon: "music.note", title: media.trackTitle ?? "Now Playing", detail: media.isPlaying ? "Playing" : "Paused") {
-                    appState.activeTab = .music
+                chip(
+                    tint: .green,
+                    label: "\(callActivity.callAppName ?? "Call") call, \(callActivity.formattedDuration)"
+                ) {
+                    Image(systemName: "phone.fill")
+                    Text(callActivity.formattedDuration).monospacedDigit()
                 }
-                .help("Open Now Playing")
             }
-            if hasTimer {
-                glanceCard(icon: "timer", title: timer.mode == .pomodoro ? "Focus" : "Timer", detail: timer.displayTime) {
-                    appState.activeTab = .timers
+            if hasTimer && selected != .timers {
+                Button { selected = .timers } label: {
+                    chip(tint: NotchTab.timers.accent, label: "Timer, \(timer.displayTime)") {
+                        Image(systemName: "timer")
+                        Text(timer.displayTime).monospacedDigit()
+                    }
                 }
+                .buttonStyle(.plain)
                 .help("Open timer")
             }
-
-            Spacer(minLength: 2)
-
-            actionButton(icon: media.isPlaying ? "pause.fill" : "play.fill", label: media.isPlaying ? "Pause" : "Play") {
-                media.togglePlayPause()
-            }
-            actionButton(icon: "timer", label: "Start focus timer") {
-                if !timer.isRunning {
-                    timer.mode = .pomodoro
-                    timer.start()
+            if media.trackTitle != nil && selected != .music {
+                Button { media.togglePlayPause() } label: {
+                    chip(
+                        tint: media.artworkPalette.primary.color,
+                        label: media.isPlaying ? "Pause \(media.trackTitle ?? "")" : "Play \(media.trackTitle ?? "")"
+                    ) {
+                        if let artwork = media.artwork {
+                            Image(nsImage: artwork)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 18, height: 18)
+                                .clipShape(Circle())
+                        }
+                        Image(systemName: media.isPlaying ? "pause.fill" : "play.fill")
+                    }
                 }
-                appState.activeTab = .timers
-            }
-            actionButton(icon: "doc.on.clipboard", label: "Restore recent clipboard text") {
-                if clipboard.restoreLatestTextToPasteboard() { appState.activeTab = .clipboard }
-            }
-            actionButton(icon: "square.grid.2x2.fill", label: "Open app launcher") {
-                appState.activeTab = .launcher
-            }
-            actionButton(icon: "magnifyingglass", label: "Open command palette (⌘⇧P)") {
-                CommandPaletteService.shared.show()
+                .buttonStyle(.plain)
+                .help(media.trackTitle ?? "Now Playing")
             }
         }
-        .frame(height: 36)
+        .animation(AnimationConstants.snappy, value: selected)
     }
 
-    private func glanceCard(icon: String, title: String, detail: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.notch(size: 10, weight: .semibold))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).lineLimit(1)
-                    Text(detail).font(.notch(size: 9)).foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                }
-            }
-            .font(.notch(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
-            .padding(.horizontal, 8)
-            .frame(height: 36)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func callStatusCard(title: String, detail: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "phone.fill")
-                .font(.notch(size: 10, weight: .semibold))
-                .foregroundStyle(.green)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                Text(detail)
-                    .font(.notch(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-            }
-            .font(.notch(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 36)
-        .background(Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 9))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title) call, \(detail)")
-    }
-
-    private func actionButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.notch(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
-                .frame(width: 36, height: 36)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
-        .help(label)
-        .accessibilityLabel(label)
+    private func chip<Content: View>(tint: Color, label: String, @ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 5) { content() }
+            .font(.notch(size: 11, weight: .semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(Capsule().fill(tint.opacity(0.16)))
+            .overlay(Capsule().stroke(tint.opacity(0.3), lineWidth: 0.6))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .transition(.scale(scale: 0.8).combined(with: .opacity))
     }
 }
 
@@ -188,22 +156,35 @@ private struct ActivityAndActionBar: View {
 struct TabBarView: View {
     let tabs: [NotchTab]
     @Binding var selected: NotchTab
+    @Namespace private var selection
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
-                    // ⌘1–⌘9 follow the order of the visible tabs.
-                    TabButton(tab: tab, isSelected: selected == tab, shortcutNumber: index < 9 ? index + 1 : nil) {
-                        withAnimation(AnimationConstants.snappy) {
-                            selected = tab
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
+                        // ⌘1–⌘9 follow the order of the visible tabs.
+                        TabButton(
+                            tab: tab,
+                            isSelected: selected == tab,
+                            shortcutNumber: index < 9 ? index + 1 : nil,
+                            selection: selection
+                        ) {
+                            withAnimation(AnimationConstants.snappy) {
+                                selected = tab
+                            }
                         }
+                        .id(tab)
                     }
                 }
+                .padding(3)
             }
-            .padding(.horizontal, 12)
+            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .clipShape(Capsule())
+            .onChange(of: selected) { tab in
+                withAnimation(AnimationConstants.snappy) { proxy.scrollTo(tab, anchor: .center) }
+            }
         }
-        .frame(height: 46)
     }
 }
 
@@ -211,23 +192,40 @@ struct TabButton: View {
     let tab: NotchTab
     let isSelected: Bool
     var shortcutNumber: Int?
+    let selection: Namespace.ID
     let action: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? Color.white.opacity(0.15) : Color.clear)
+            HStack(spacing: 6) {
                 Image(systemName: tab.iconName)
-                    .font(.notch(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.5))
+                    .font(.notch(size: 13, weight: .semibold))
+                if isSelected {
+                    Text(tab.title)
+                        .font(.notch(size: 12, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
             }
-            .frame(width: 44, height: 44)
-            .contentShape(Rectangle())
+            .foregroundStyle(isSelected ? tab.accent : .white.opacity(notchTextOpacity(isHovered ? 0.9 : 0.6)))
+            .padding(.horizontal, isSelected ? 12 : 9)
+            .frame(height: 32)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(tab.accent.opacity(0.2))
+                        .overlay(Capsule().stroke(tab.accent.opacity(0.35), lineWidth: 0.7))
+                        .matchedGeometryEffect(id: "selectedTab", in: selection)
+                } else if isHovered {
+                    Capsule().fill(Color.white.opacity(0.07))
+                }
+            }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .frame(width: 44, height: 44)
-        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
         .accessibilityLabel("\(tab.title) tab")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .help(shortcutNumber.map { "\(tab.title) (⌘\($0))" } ?? tab.title)

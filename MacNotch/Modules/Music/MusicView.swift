@@ -7,78 +7,46 @@ import Foundation
 struct MusicView: View {
     @StateObject private var media = MediaRemoteService.shared
     @StateObject private var audio = AudioService.shared
+    @StateObject private var lyrics = LyricsLookup()
     @State private var showOutputPicker = false
 
+    private var palette: MediaArtworkPalette { media.artworkPalette }
+
+    private var lyricsKey: String {
+        [
+            media.trackTitle ?? "",
+            media.artistName ?? "",
+            media.albumTitle ?? "",
+            String(safeSeconds(media.trackDuration))
+        ].joined(separator: "|")
+    }
+
+    /// The lyrics column only takes space when there is something to show.
+    private var showsLyrics: Bool {
+        media.trackTitle != nil && (lyrics.isLoading || !lyrics.lines.isEmpty)
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            // Artwork
-            Button {
-                media.openCurrentMedia()
-            } label: {
-                ArtworkView(image: media.artwork)
+        Group {
+            if media.trackTitle == nil {
+                NowPlayingEmptyState(hint: media.detectionHint)
+            } else {
+                nowPlaying
             }
-            .buttonStyle(.plain)
-            .help("Open the playing song or video")
-            .accessibilityLabel(media.trackTitle.map { "Open \($0)" } ?? "Album artwork")
-            .accessibilityHint("Shows the player that is playing this song")
-
-            // Track info + controls
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(media.trackTitle ?? "Not Playing")
-                        .font(.notch(size: 14, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if let artist = media.artistName {
-                        Text(artist)
-                            .font(.notch(size: 12))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
-                            .lineLimit(1)
-                    }
-                }
-
-                // Scrubber
-                if media.trackDuration > 0 {
-                    ScrubberView(
-                        position: media.playbackPosition,
-                        duration: media.trackDuration
-                    ) { pos in
-                        media.seek(to: pos)
-                    }
-                    .id(media.trackGeneration)
-                }
-
-                // Playback controls
-                PlaybackControlsView(media: media)
-
-                // Audio output
-                Button {
-                    showOutputPicker.toggle()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "airplayaudio")
-                        Text(currentDeviceName)
-                            .font(.notch(size: 11))
-                    }
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showOutputPicker) {
-                    AudioOutputPickerView(audio: audio)
-                }
-            }
-            .frame(minWidth: 180, maxWidth: .infinity, alignment: .leading)
-
-            Rectangle()
-                .fill(Color.white.opacity(0.12))
-                .frame(width: 1, height: 168)
-
-            MusicLyricsPanel(media: media)
-                .frame(width: 210)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(AnimationConstants.snappy, value: showsLyrics)
+        .task(id: lyricsKey) {
+            await lyrics.fetchLyrics(
+                title: media.trackTitle,
+                artist: media.artistName,
+                album: media.albumTitle,
+                duration: media.trackDuration
+            )
+        }
         .onAppear { media.setInteractive(true) }
         .onDisappear {
             // Close the popover before its anchor view goes away when the notch collapses.
@@ -88,8 +56,139 @@ struct MusicView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private var nowPlaying: some View {
+        HStack(alignment: .center, spacing: 20) {
+            Button {
+                media.openCurrentMedia()
+            } label: {
+                ArtworkView(image: media.artwork, palette: palette)
+            }
+            .buttonStyle(.plain)
+            .help("Open the playing song or video")
+            .accessibilityLabel(media.trackTitle.map { "Open \($0)" } ?? "Album artwork")
+            .accessibilityHint("Shows the player that is playing this song")
+
+            VStack(alignment: .leading, spacing: 0) {
+                if let source = media.appName {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(palette.primary.color)
+                            .frame(width: 6, height: 6)
+                            .shadow(color: palette.primary.color, radius: 3)
+                        Text(source.uppercased())
+                            .font(.notch(size: 10, weight: .bold, design: .rounded))
+                            .tracking(1.2)
+                            .foregroundStyle(palette.primary.color)
+                            .lineLimit(1)
+                    }
+                    .padding(.bottom, 5)
+                }
+
+                Text(media.trackTitle ?? "")
+                    .font(.notch(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                if let artist = media.artistName {
+                    Text(artist)
+                        .font(.notch(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                }
+
+                Spacer(minLength: 10)
+
+                if media.trackDuration > 0 {
+                    ScrubberView(
+                        position: media.playbackPosition,
+                        duration: media.trackDuration,
+                        palette: palette
+                    ) { pos in
+                        media.seek(to: pos)
+                    }
+                    .id(media.trackGeneration)
+                    .padding(.bottom, 6)
+                }
+
+                HStack(spacing: 0) {
+                    outputButton
+                    Spacer(minLength: 8)
+                    PlaybackControlsView(media: media)
+                    Spacer(minLength: 8)
+                    // Mirrors the output button's width so the controls stay centred.
+                    Color.clear.frame(width: 28, height: 1)
+                }
+            }
+            .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+            if showsLyrics {
+                MusicLyricsPanel(media: media, lookup: lyrics, palette: palette)
+                    .frame(width: 200)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var outputButton: some View {
+        Button {
+            showOutputPicker.toggle()
+        } label: {
+            Image(systemName: "airplayaudio")
+                .font(.notch(size: 12, weight: .semibold))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .help("Audio output: \(currentDeviceName)")
+        .accessibilityLabel("Audio output, \(currentDeviceName)")
+        .popover(isPresented: $showOutputPicker) {
+            AudioOutputPickerView(audio: audio)
+        }
+    }
+
     private var currentDeviceName: String {
         audio.outputDevices.first(where: { $0.id == audio.currentDeviceID })?.name ?? "Output"
+    }
+}
+
+private struct NowPlayingEmptyState: View {
+    let hint: String?
+    @Environment(\.notchAccent) private var accent
+
+    var body: some View {
+        HStack(spacing: 18) {
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [accent.opacity(0.45), accent.opacity(0.12)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                Image(systemName: "music.note")
+                    .font(.notch(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 84, height: 84)
+            .shadow(color: accent.opacity(0.45), radius: 20)
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Nothing playing")
+                    .font(.notch(size: 18, weight: .bold))
+                    .foregroundStyle(.white)
+                Text(hint ?? "Play something in Spotify or a browser tab (YouTube, YouTube Music, SoundCloud…) and it will show up here.")
+                    .font(.notch(size: 12))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -97,16 +196,8 @@ struct MusicView: View {
 
 private struct MusicLyricsPanel: View {
     @ObservedObject var media: MediaRemoteService
-    @StateObject private var lookup = LyricsLookup()
-
-    private var lookupKey: String {
-        [
-            media.trackTitle ?? "",
-            media.artistName ?? "",
-            media.albumTitle ?? "",
-            String(safeSeconds(media.trackDuration))
-        ].joined(separator: "|")
-    }
+    @ObservedObject var lookup: LyricsLookup
+    let palette: MediaArtworkPalette
 
     private var activeLineIndex: Int? {
         var activeIndex: Int?
@@ -124,27 +215,21 @@ private struct MusicLyricsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Image(systemName: "quote.opening")
-                    .font(.notch(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
                 Text("LYRICS")
-                    .font(.notch(size: 10, weight: .semibold, design: .rounded))
-                    .tracking(1.1)
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.68)))
+                    .font(.notch(size: 10, weight: .bold, design: .rounded))
+                    .tracking(1.2)
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                 Spacer()
                 if lookup.hasSynchronizedLyrics {
-                    Circle()
-                        .fill(Color.green.opacity(0.9))
-                        .frame(width: 5, height: 5)
-                    Text("LIVE")
-                        .font(.notch(size: 8, weight: .bold, design: .rounded))
-                        .tracking(0.8)
-                        .foregroundStyle(.green.opacity(0.9))
-                } else {
-                    Text("LRCLIB")
-                        .font(.notch(size: 8, weight: .medium))
-                        .tracking(0.5)
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.32)))
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(palette.primary.color)
+                            .frame(width: 5, height: 5)
+                        Text("LIVE")
+                            .font(.notch(size: 10, weight: .bold, design: .rounded))
+                            .tracking(0.8)
+                    }
+                    .foregroundStyle(palette.primary.color)
                 }
             }
 
@@ -157,26 +242,10 @@ private struct MusicLyricsPanel: View {
                         .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            } else if lookup.lines.isEmpty {
-                VStack(alignment: .leading, spacing: 7) {
-                    Image(systemName: "text.quote")
-                        .font(.notch(size: 16))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
-                    Text(lookup.message)
-                        .font(.notch(size: 11))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Text("LYRICS VIA LRCLIB")
-                        .font(.notch(size: 8, weight: .medium))
-                        .tracking(0.5)
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.32)))
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 11) {
+                        LazyVStack(alignment: .leading, spacing: 10) {
                             ForEach(lookup.lines) { line in
                                 if let timestamp = line.timestamp {
                                     Button {
@@ -186,7 +255,7 @@ private struct MusicLyricsPanel: View {
                                     }
                                     .buttonStyle(.plain)
                                     .contentShape(Rectangle())
-                                    .help("Play from \(formatTime(timestamp))")
+                                    .help("Play from \(formatPlaybackTime(timestamp))")
                                     .id(line.id)
                                 } else {
                                     lyricText(line)
@@ -197,41 +266,44 @@ private struct MusicLyricsPanel: View {
                         .padding(.vertical, 4)
                     }
                     .scrollIndicators(.hidden)
+                    // Fade lines in and out at the edges instead of hard clipping.
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black, location: 0.12),
+                                .init(color: .black, location: 0.85),
+                                .init(color: .clear, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                     .onChange(of: activeLineIndex) { newIndex in
                         guard let newIndex else { return }
-                        withAnimation(.easeInOut(duration: 0.28)) {
+                        withAnimation(.easeInOut(duration: 0.35)) {
                             proxy.scrollTo(newIndex, anchor: .center)
                         }
                     }
                 }
             }
         }
+        .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task(id: lookupKey) {
-            await lookup.fetchLyrics(
-                title: media.trackTitle,
-                artist: media.artistName,
-                album: media.albumTitle,
-                duration: media.trackDuration
-            )
-        }
-    }
-
-    private func lineColor(for line: LyricLine) -> Color {
-        guard let activeLineIndex else { return .white.opacity(0.72) }
-        return line.id == activeLineIndex ? .white : .white.opacity(0.42)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
     }
 
     private func lyricText(_ line: LyricLine) -> some View {
-        Text(line.text)
-            .font(.notch(size: 12, weight: line.id == activeLineIndex ? .semibold : .medium))
-            .foregroundStyle(lineColor(for: line))
+        let isActive = line.id == activeLineIndex
+        return Text(line.text)
+            .font(.notch(size: isActive ? 13 : 12, weight: isActive ? .bold : .medium))
+            .foregroundStyle(isActive ? palette.primary.color : .white.opacity(notchTextOpacity(activeLineIndex == nil ? 0.75 : 0.45)))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func formatTime(_ time: TimeInterval) -> String {
-        formatPlaybackTime(time)
+            .animation(.easeInOut(duration: 0.25), value: isActive)
     }
 }
 
@@ -499,6 +571,8 @@ private final class LyricsLookup: ObservableObject {
 
 struct ArtworkView: View {
     let image: NSImage?
+    var palette: MediaArtworkPalette = .fallback
+    var size: CGFloat = 116
 
     var body: some View {
         Group {
@@ -507,18 +581,26 @@ struct ArtworkView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fill)
             } else {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.white.opacity(0.1))
-                    .overlay {
-                        Image(systemName: "music.note")
-                            .font(.notch(size: 28))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                    }
+                LinearGradient(
+                    colors: [palette.primary.color.opacity(0.6), palette.secondary.color.opacity(0.25)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .overlay {
+                    Image(systemName: "music.note")
+                        .font(.notch(size: 34, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                }
             }
         }
-        .frame(width: 80, height: 80)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.12), lineWidth: 0.8)
+        )
+        // Coloured glow from the artwork's own palette.
+        .shadow(color: palette.primary.color.opacity(0.5), radius: 22, y: 6)
         .accessibilityLabel("Album artwork")
     }
 }
@@ -528,9 +610,11 @@ struct ArtworkView: View {
 struct ScrubberView: View {
     let position: TimeInterval
     let duration: TimeInterval
+    var palette: MediaArtworkPalette = .fallback
     let onSeek: (TimeInterval) -> Void
 
     @State private var isDragging = false
+    @State private var isHovered = false
     @State private var dragPos: TimeInterval = 0
 
     private var progress: Double {
@@ -540,23 +624,38 @@ struct ScrubberView: View {
     }
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 4) {
             GeometryReader { geo in
                 let width = max(geo.size.width, 1)
+                let barHeight: CGFloat = (isHovered || isDragging) ? 7 : 5
                 ZStack(alignment: .leading) {
                     Capsule()
-                        .fill(Color.white.opacity(0.2))
-                        .frame(height: 4)
+                        .fill(Color.white.opacity(0.14))
+                        .frame(height: barHeight)
                     Capsule()
-                        .fill(Color.white)
-                        .frame(width: width * progress, height: 4)
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 10, height: 10)
-                        .offset(x: min(max(width * progress - 5, 0), max(width - 10, 0)))
+                        .fill(
+                            LinearGradient(
+                                colors: [palette.secondary.color, palette.primary.color],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(width * progress, barHeight), height: barHeight)
+                        .shadow(color: palette.primary.color.opacity(0.6), radius: 6)
+                    if isHovered || isDragging {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 13, height: 13)
+                            .shadow(color: .black.opacity(0.35), radius: 3)
+                            .offset(x: min(max(width * progress - 6.5, 0), max(width - 13, 0)))
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.15)) { isHovered = hovering }
+                }
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
                         .onChanged { value in
@@ -589,10 +688,10 @@ struct ScrubberView: View {
                 Spacer()
                 Text("-" + formatTime(max(0, duration - (isDragging ? dragPos : position))))
             }
-            .font(.notch(size: 9, design: .monospaced))
-            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+            .font(.notch(size: 10, weight: .medium, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
         }
-        .accessibilityLabel("Playback position")
     }
 
     private func formatTime(_ t: TimeInterval) -> String {
@@ -606,37 +705,48 @@ struct PlaybackControlsView: View {
     @ObservedObject var media: MediaRemoteService
 
     var body: some View {
-        HStack(spacing: 20) {
-            Spacer()
+        HStack(spacing: 18) {
             Button { media.prevTrack() } label: {
                 Image(systemName: "backward.fill")
                     .font(.notch(size: 18))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .foregroundStyle(.white)
             .accessibilityLabel("Previous track")
 
             Button { media.togglePlayPause() } label: {
                 Image(systemName: media.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.notch(size: 22))
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(Color.white.opacity(0.15)))
+                    .font(.notch(size: 20, weight: .bold))
+                    .foregroundStyle(.black)
+                    .frame(width: 46, height: 46)
+                    .background(Circle().fill(Color.white))
+                    .shadow(color: media.artworkPalette.primary.color.opacity(0.55), radius: 12)
+                    .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(.white)
+            .buttonStyle(PressableButtonStyle())
             .accessibilityLabel(media.isPlaying ? "Pause" : "Play")
 
             Button { media.nextTrack() } label: {
                 Image(systemName: "forward.fill")
                     .font(.notch(size: 18))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableButtonStyle())
             .foregroundStyle(.white)
             .accessibilityLabel("Next track")
-            Spacer()
         }
+    }
+}
+
+/// Shrinks slightly while pressed, so controls feel physical.
+struct PressableButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.9 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 

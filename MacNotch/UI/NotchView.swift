@@ -10,48 +10,38 @@ struct NotchView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var body: some View {
-        let expandedCornerRadius: CGFloat = 48
-        let collapsedCornerRadius = appState.hasPhysicalNotch ? 10 : vm.cornerRadius
-        let cornerRadius = appState.isExpanded ? expandedCornerRadius : collapsedCornerRadius
-        let panelShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let expanded = appState.isExpanded
+        let shoulder = expanded ? NotchMetrics.expandedShoulder : NotchMetrics.collapsedShoulder
+        let panelShape = NotchShape(
+            shoulderRadius: shoulder,
+            bottomRadius: expanded ? NotchMetrics.expandedBottomRadius : NotchMetrics.collapsedBottomRadius
+        )
 
         ZStack(alignment: .top) {
-            // Crossfade the black collapsed pill into a dark frosted glass panel.
+            // The collapsed pill grows into a black panel lit by the content's colour,
+            // so opening reads as the hardware notch expanding.
             ZStack {
                 panelShape
                     .fill(backgroundFill)
                     .opacity(appState.isExpanded ? 0 : 1)
 
-                panelShape
-                    .fill(.ultraThinMaterial)
-                    .opacity(appState.isExpanded ? 1 : 0)
+                if appState.isExpanded {
+                    PanelGlow(useMaterial: appState.backgroundStyle == .vibrancy)
+                        .clipShape(panelShape)
+                        .transition(.opacity)
+                }
 
-                panelShape
-                    .fill(Color.black.opacity(appState.isExpanded ? 0.34 : 0))
-
-                panelShape
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                .white.opacity(appState.isExpanded ? 0.14 : 0),
-                                .white.opacity(appState.isExpanded ? 0.045 : 0),
-                                .clear
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
+                // Rim light along the lower edge only; the top stays seamless with the screen edge.
                 panelShape
                     .stroke(
                         LinearGradient(
                             colors: [
-                                .white.opacity(appState.isExpanded ? 0.22 : 0),
-                                .white.opacity(appState.isExpanded ? 0.07 : 0),
-                                .white.opacity(appState.isExpanded ? 0.025 : 0)
+                                .clear,
+                                .white.opacity(appState.isExpanded ? 0.04 : 0),
+                                .white.opacity(appState.isExpanded ? 0.14 : 0)
                             ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                            startPoint: .top,
+                            endPoint: .bottom
                         ),
                         lineWidth: 1
                     )
@@ -81,6 +71,8 @@ struct NotchView: View {
                         .transition(.opacity)
                 }
             }
+            // Keep content inside the body, clear of the shoulder curves.
+            .padding(.horizontal, shoulder)
             // Text size and contrast are read when views are built; rebuild on change.
             .id(accessibility.revision)
             .animation(
@@ -176,5 +168,28 @@ final class NotchViewModel: ObservableObject {
             ? Notification.Name("NotchShouldExpand")
             : Notification.Name("NotchShouldCollapse")
         NotificationCenter.default.post(name: name, object: nil)
+    }
+}
+
+/// Ambient glow for the open panel. Lives in its own view so playback-position
+/// updates only re-evaluate this small view, and only while the panel is open.
+private struct PanelGlow: View {
+    let useMaterial: Bool
+    @EnvironmentObject private var appState: AppState
+    @ObservedObject private var media = MediaRemoteService.shared
+
+    private var colors: (Color, Color) {
+        if appState.activeTab == .music, media.trackTitle != nil {
+            return (media.artworkPalette.primary.color, media.artworkPalette.secondary.color)
+        }
+        let accent = appState.activeTab.accent
+        return (accent, accent)
+    }
+
+    var body: some View {
+        let (primary, secondary) = colors
+        NotchAmbientBackground(primary: primary, secondary: secondary, useMaterial: useMaterial)
+            .animation(.easeInOut(duration: 0.6), value: appState.activeTab)
+            .animation(.easeInOut(duration: 0.8), value: media.artworkPalette)
     }
 }

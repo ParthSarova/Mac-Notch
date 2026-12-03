@@ -108,7 +108,7 @@ final class NotchWindowController: NSWindowController {
     }
 
     func collapse() {
-        guard window != nil, AppState.shared.isExpanded else { return }
+        guard window != nil, AppState.shared.isExpanded, AppState.previewTab == nil else { return }
         let screen = NotchDetector.targetScreen()
         let collapsed = Self.collapsedFrame(screen: screen)
         AppState.shared.isExpanded = false
@@ -484,17 +484,13 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         return NSRect(x: round(x), y: round(y), width: width, height: height)
     }
 
+    /// The intro grows out of the notch, so it hangs flush from the top of the screen.
     private static func introFrame(screen: NSScreen) -> NSRect {
-        let margin: CGFloat = 12
-        let width = min(480, max(160, screen.frame.width - margin * 2))
-        let height = min(180, max(120, screen.frame.height - margin * 2))
-        let proposedX = NotchDetector.centerX(on: screen) - width / 2
-        let x = min(max(proposedX, screen.frame.minX + margin), screen.frame.maxX - width - margin)
-        let topOffset = NotchDetector.hasPhysicalNotch(on: screen)
-            ? NotchDetector.notchHeight(on: screen) + margin
-            : margin
-        let y = max(screen.frame.minY + margin, screen.frame.maxY - topOffset - height)
-        return NSRect(x: round(x), y: round(y), width: width, height: height)
+        let topInset = NotchDetector.hasPhysicalNotch(on: screen) ? NotchDetector.notchHeight(on: screen) : 0
+        let width = min(400, screen.frame.width - 24)
+        let height = topInset + 92
+        let x = NotchDetector.centerX(on: screen) - width / 2
+        return NSRect(x: round(x), y: screen.frame.maxY - height, width: round(width), height: height)
     }
 
 }
@@ -508,6 +504,9 @@ private final class NotchContentMaskView: NSView {
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
+        // Square top flush with the screen edge; only the bottom corners round.
+        // (AppKit layers are not flipped, so the bottom edge is minY.)
+        layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         setCornerRadius(
             expanded: AppState.shared.isExpanded,
             hasPhysicalNotch: AppState.shared.hasPhysicalNotch,
@@ -532,7 +531,9 @@ private final class NotchContentMaskView: NSView {
 
     private func setCornerRadius(expanded: Bool, hasPhysicalNotch: Bool, animated: Bool) {
         guard let layer else { return }
-        let targetRadius: CGFloat = expanded ? 48 : (hasPhysicalNotch ? 10 : 20)
+        let targetRadius: CGFloat = expanded
+            ? NotchMetrics.expandedBottomRadius
+            : NotchMetrics.collapsedBottomRadius
         let startRadius = layer.cornerRadius
         guard abs(startRadius - targetRadius) > 0.1 else { return }
 

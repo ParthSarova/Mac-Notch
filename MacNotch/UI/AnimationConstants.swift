@@ -11,7 +11,7 @@ enum AnimationConstants {
     static let collapseDuration: Double = 0.28
     static let indicatorPulseDuration: Double = 0.6
     static let tabSwitchDuration: Double = 0.22
-    static let startupIntroDuration: Double = 3.0
+    static let startupIntroDuration: Double = 2.45
 
     // MARK: - Spring animations
     static var expand: Animation {

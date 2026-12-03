@@ -38,11 +38,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchWindowController?.showWindow(nil)
         notchWindowController?.window?.orderFrontRegardless()
         nowPlayingOverlayController = NowPlayingOverlayWindowController()
+        if AppState.previewIntro {
+            // Developer option: replay the intro every few seconds for screenshots.
+            Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in
+                AppState.shared.isShowingStartupIntro = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    AppState.shared.isShowingStartupIntro = true
+                }
+            }
+        } else {
         DispatchQueue.main.asyncAfter(
             deadline: .now() + AnimationConstants.startupIntroDuration + 0.1
         ) { [weak self] in
             self?.notchWindowController?.expand()
             AppState.shared.isShowingStartupIntro = false
+            if let previewTab = AppState.previewTab { AppState.shared.activeTab = previewTab }
+        }
         }
 
         // Status-bar item for quick access and settings

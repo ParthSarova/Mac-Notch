@@ -9,6 +9,13 @@ import Security
 final class AppState: ObservableObject {
 
     static let shared = AppState()
+
+    /// Developer option: `open MacNotch.app --args -MNPreviewTab music` opens the
+    /// panel on that tab and keeps it open (for screenshots while designing).
+    /// Launch arguments are not persisted, so normal launches are unaffected.
+    /// Developer option: `--args -MNPreviewIntro YES` replays the launch intro in a loop.
+    static let previewIntro = UserDefaults.standard.bool(forKey: "MNPreviewIntro")
+    static let previewTab: NotchTab? = UserDefaults.standard.string(forKey: "MNPreviewTab").flatMap(NotchTab.init(rawValue:))
     private let defaults = UserDefaults.standard
 
     // MARK: - Notch / Pill

@@ -86,12 +86,15 @@ struct NowPlayingActivityView: View {
     var body: some View {
         GeometryReader { geometry in
             if appState.isShowingStartupIntro {
-                StartupBrandView()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                StartupBrandView(
+                    notchSize: NotchDetector.collapsedFrame().size,
+                    topInset: appState.hasPhysicalNotch ? NotchDetector.notchHeight() : 0
+                )
+                .frame(width: geometry.size.width, height: geometry.size.height)
             } else {
-                Capsule()
+                // Same outline as the notch, so the pill reads as the notch widening.
+                NotchShape(shoulderRadius: NotchMetrics.collapsedShoulder, bottomRadius: geometry.size.height / 2)
                     .fill(Color.black)
-                    .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.7))
                     .frame(width: geometry.size.width, height: geometry.size.height)
                     .overlay {
                         if callActivity.isCallActive {
@@ -107,14 +110,14 @@ struct NowPlayingActivityView: View {
                                     callDuration
                                         .frame(width: sideWidth, alignment: .trailing)
                                 }
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
                             } else {
                                 HStack(spacing: 8) {
                                     callLabel
                                     Spacer(minLength: 4)
                                     callDuration
                                 }
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
                             }
                         } else {
                             HStack(spacing: 8) {
@@ -128,7 +131,7 @@ struct NowPlayingActivityView: View {
                                     AudioWaveformView(isPlaying: true, palette: media.artworkPalette)
                                 }
                             }
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
                         }
                     }
             }
@@ -137,164 +140,159 @@ struct NowPlayingActivityView: View {
     }
 }
 
+/// Launch intro: the notch springs open into an island, a slow aurora of the
+/// tab colours blooms inside, "Mac Notch" resolves letter by letter with a
+/// colour shine, then the island pulls back into the notch just before the
+/// panel opens out of it.
 struct StartupBrandView: View {
+    /// Size of the closed notch the island grows from and returns to.
+    let notchSize: CGSize
+    /// Height hidden behind the hardware notch; content starts below it.
+    let topInset: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isOpen = false
+    @State private var isRetracting = false
+    @State private var showsGlow = false
+    @State private var showsLetters = false
+    @State private var showsTagline = false
+    @State private var auroraTurn = 0.0
+    @State private var shinePosition: CGFloat = -0.6
+
+    private static let word = Array("Mac Notch")
+    private static let auroraColors: [Color] = [
+        NotchTab.music.accent, NotchTab.timers.accent, NotchTab.system.accent,
+        NotchTab.clipboard.accent, NotchTab.github.accent, NotchTab.music.accent
+    ]
+
     var body: some View {
-        BrushScriptTitle()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.black, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-    }
-}
+        GeometryReader { geometry in
+            let full = geometry.size
+            let expanded = isOpen && !isRetracting
+            let width = expanded ? full.width : min(notchSize.width, full.width)
+            // Leave room under the island for its drop shadow.
+            let height = expanded ? full.height - 18 : min(notchSize.height, full.height)
 
-/// Draws the shaped script glyph outlines, then fills them after the stroke pass.
-/// This mirrors the Framer component's SVG text stroke and delayed fill animation.
-private struct BrushScriptTitle: NSViewRepresentable {
-    func makeNSView(context: Context) -> MacNotchTextAnimationView {
-        MacNotchTextAnimationView(frame: .zero)
-    }
+            ZStack(alignment: .top) {
+                island(width: width, height: height, expanded: expanded)
+                    .frame(width: full.width, height: full.height, alignment: .top)
 
-    func updateNSView(_ nsView: MacNotchTextAnimationView, context: Context) {}
-}
-
-/// Native equivalent of the Framer SVG text using the bundled Alex Brush font.
-private final class MacNotchTextAnimationView: NSView {
-    private let fillLayer = CAShapeLayer()
-    private let strokeLayer = CAShapeLayer()
-    private var hasStarted = false
-    private var lastSize: CGSize = .zero
-
-    private static let viewBoxSize = CGSize(width: 800, height: 300)
-    private static let svgTextPath = makeTextPath()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.addSublayer(fillLayer)
-        layer?.addSublayer(strokeLayer)
-        configureLayers()
-    }
-
-    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
-
-    override func layout() {
-        super.layout()
-        guard bounds.size != lastSize else { return }
-        lastSize = bounds.size
-        configureLayers()
-        if !hasStarted, bounds.width > 0, bounds.height > 0 {
-            startAnimation()
+                VStack(spacing: 4) {
+                    wordmark
+                    Text("Your notch, alive.")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.62))
+                        .opacity(showsTagline && !isRetracting ? 1 : 0)
+                        .offset(y: showsTagline ? 0 : 4)
+                }
+                .padding(.top, topInset + 10)
+                .opacity(isRetracting ? 0 : 1)
+                .scaleEffect(isRetracting ? 0.92 : 1, anchor: .top)
+            }
+            .frame(width: full.width, height: full.height, alignment: .top)
         }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Mac Notch")
+        .task { await play() }
     }
 
-    private func configureLayers() {
-        let scale = min(bounds.width / Self.viewBoxSize.width, bounds.height / Self.viewBoxSize.height)
-        guard scale > 0 else { return }
-
-        let x = (bounds.width - Self.viewBoxSize.width * scale) / 2
-        let y = (bounds.height - Self.viewBoxSize.height * scale) / 2
-        var transform = CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: x, ty: y)
-        let path = Self.svgTextPath.copy(using: &transform) ?? Self.svgTextPath
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        fillLayer.frame = bounds
-        fillLayer.path = path
-        fillLayer.fillColor = NSColor.white.cgColor
-        fillLayer.strokeColor = nil
-        fillLayer.opacity = hasStarted ? 1 : 0
-
-        strokeLayer.frame = bounds
-        strokeLayer.path = path
-        strokeLayer.fillColor = nil
-        strokeLayer.strokeColor = NSColor.white.cgColor
-        strokeLayer.lineWidth = 1.5 * scale
-        strokeLayer.lineCap = .round
-        strokeLayer.lineJoin = .round
-        strokeLayer.strokeStart = 0
-        strokeLayer.strokeEnd = hasStarted ? 1 : 0
-
-        let displayScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-        fillLayer.contentsScale = displayScale
-        strokeLayer.contentsScale = displayScale
-        CATransaction.commit()
+    private func island(width: CGFloat, height: CGFloat, expanded: Bool) -> some View {
+        let shape = NotchShape(
+            shoulderRadius: expanded ? NotchMetrics.expandedShoulder : NotchMetrics.collapsedShoulder,
+            bottomRadius: expanded ? 30 : NotchMetrics.collapsedBottomRadius
+        )
+        return ZStack(alignment: .bottom) {
+            Color.black
+            // A turning, heavily blurred colour wheel blooming up behind the wordmark.
+            Ellipse()
+                .fill(AngularGradient(colors: Self.auroraColors, center: .center, angle: .degrees(auroraTurn)))
+                .frame(width: width * 0.85, height: max(height * 0.9, 1))
+                .blur(radius: 26)
+                .offset(y: height * 0.42)
+                .opacity(showsGlow ? 0.8 : 0)
+            // Keep the top black so the island stays seamless with the notch.
+            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .top, endPoint: .center)
+        }
+        .frame(width: width, height: height)
+        .clipShape(shape)
+        .overlay(
+            shape.stroke(
+                LinearGradient(colors: [.clear, .white.opacity(0.18)], startPoint: .top, endPoint: .bottom),
+                lineWidth: 1
+            )
+            .opacity(showsGlow ? 1 : 0)
+        )
+        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
     }
 
-    private func startAnimation() {
-        hasStarted = true
-        let startTime = CACurrentMediaTime()
-
-        let stroke = CABasicAnimation(keyPath: "strokeEnd")
-        stroke.fromValue = 0
-        stroke.toValue = 1
-        stroke.duration = AnimationConstants.startupIntroDuration
-        stroke.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0.0, 0.15, 1.0)
-        strokeLayer.strokeEnd = 1
-        strokeLayer.add(stroke, forKey: "framerStrokeDraw")
-
-        let fill = CABasicAnimation(keyPath: "opacity")
-        fill.fromValue = 0
-        fill.toValue = 1
-        fill.beginTime = startTime + 2.2
-        fill.duration = 0.8
-        fill.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        fill.fillMode = .backwards
-        fill.isRemovedOnCompletion = false
-        fillLayer.opacity = 1
-        fillLayer.add(fill, forKey: "framerFillIn")
-    }
-
-    private static func makeTextPath() -> CGPath {
-        let font = scriptFont()
-        let attributes = [NSAttributedString.Key(kCTFontAttributeName as String): font]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Mac Notch", attributes: attributes))
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        let glyphPath = CGMutablePath()
-
-        for run in runs {
-            let count = CTRunGetGlyphCount(run)
-            guard count > 0 else { continue }
-            var glyphs = [CGGlyph](repeating: 0, count: count)
-            var positions = [CGPoint](repeating: .zero, count: count)
-            CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
-            CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
-
-            let runAttributes = CTRunGetAttributes(run) as NSDictionary
-            let runFont = runAttributes[kCTFontAttributeName as String] as! CTFont
-            for index in 0..<count {
-                guard let path = CTFontCreatePathForGlyph(runFont, glyphs[index], nil) else { continue }
-                glyphPath.addPath(path, transform: CGAffineTransform(
-                    translationX: positions[index].x,
-                    y: positions[index].y
-                ))
+    private var wordmark: some View {
+        let letters = HStack(spacing: 0.5) {
+            ForEach(Array(Self.word.enumerated()), id: \.offset) { index, character in
+                Text(String(character))
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .opacity(showsLetters ? 1 : 0)
+                    .blur(radius: showsLetters ? 0 : 9)
+                    .offset(y: showsLetters ? 0 : 10)
+                    .animation(
+                        reduceMotion
+                            ? .easeOut(duration: 0.2)
+                            : .spring(response: 0.55, dampingFraction: 0.78).delay(Double(index) * 0.05),
+                        value: showsLetters
+                    )
             }
         }
-
-        let bounds = glyphPath.boundingBoxOfPath
-        var centerInViewBox = CGAffineTransform(
-            a: 1,
-            b: 0,
-            c: 0,
-            d: 1,
-            tx: (viewBoxSize.width - bounds.width) / 2 - bounds.minX,
-            ty: (viewBoxSize.height - bounds.height) / 2 - bounds.minY
-        )
-        return glyphPath.copy(using: &centerInViewBox) ?? glyphPath
+        return letters
+            .foregroundStyle(.white)
+            // A coloured shine sweeps across the letters once.
+            .overlay {
+                GeometryReader { geometry in
+                    LinearGradient(
+                        colors: [.clear, NotchTab.music.accent, NotchTab.clipboard.accent, .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: geometry.size.width * 0.55)
+                    .offset(x: shinePosition * geometry.size.width)
+                }
+                .mask(letters)
+                .allowsHitTesting(false)
+            }
     }
 
-    private static func scriptFont() -> CTFont {
-        let candidates: [(String, String)] = [
-            ("AlexBrush-Regular", "Alex Brush"),
-            ("Brush Script MT", "Brush Script"),
-            ("BrushScriptMT", "Brush Script"),
-            ("Apple-Chancery", "Apple Chancery"),
-            ("SnellRoundhand-Bold", "Snell Roundhand"),
-            ("SignPainter-HouseScript", "SignPainter")
-        ]
-        for (name, familyFragment) in candidates {
-            let font = CTFontCreateWithName(name as CFString, 130, nil)
-            let family = CTFontCopyFamilyName(font) as String
-            if family.localizedCaseInsensitiveContains(familyFragment) { return font }
+    @MainActor
+    private func play() async {
+        func wait(_ seconds: Double) async {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         }
-        return CTFontCreateWithName("SnellRoundhand-Bold" as CFString, 130, nil)
+
+        if reduceMotion {
+            isOpen = true
+            withAnimation(.easeOut(duration: 0.3)) {
+                showsGlow = true
+                showsLetters = true
+                showsTagline = true
+            }
+            await wait(1.9)
+            withAnimation(.easeIn(duration: 0.3)) { isRetracting = true }
+            return
+        }
+
+        withAnimation(.spring(response: 0.6, dampingFraction: 0.72)) { isOpen = true }
+        withAnimation(.easeOut(duration: 0.9)) { showsGlow = true }
+        withAnimation(.linear(duration: 2.6)) { auroraTurn = 200 }
+
+        await wait(0.28)
+        showsLetters = true
+
+        await wait(0.55)
+        withAnimation(.easeOut(duration: 0.45)) { showsTagline = true }
+        withAnimation(.easeInOut(duration: 1.0)) { shinePosition = 1.3 }
+
+        await wait(1.05)
+        // The developer intro preview holds the open state so it can be inspected.
+        guard !AppState.previewIntro else { return }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { isRetracting = true }
     }
 }
 
@@ -471,11 +469,6 @@ final class WaveformLayerView: NSView {
     }
 }
 
-private extension MediaArtworkColor {
-    var color: Color {
-        Color(red: red, green: green, blue: blue)
-    }
-}
 
 struct TimerIndicator: View {
     let end: Date

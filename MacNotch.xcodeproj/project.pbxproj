@@ -38,6 +38,7 @@
 		5AE1C6CCE3162BFB553ED1D0 /* KeepAwakeService.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAAE13DECFE58FFB785E650F /* KeepAwakeService.swift */; };
 		E41AD56AFF9315FE86F133AC /* UpdateService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A29AAFCAF05B30D4C744352 /* UpdateService.swift */; };
 		C6933E3A593E2B83BAB08015 /* AccessibilitySupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31F2442CA03C81DC5F5B76A /* AccessibilitySupport.swift */; };
+		75D54756DDD37C4B701BE1A7 /* NotchTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3668F5CB50888EC51136973D /* NotchTheme.swift */; };
 		9E734A0FC7CEDFBBDAD7BE20 /* MediaRemoteService.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5559668CE9FC8E34D6EC116 /* MediaRemoteService.swift */; };
 		A1C4A1C9C5D748D4B7310B11 /* CallActivityService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B56C4E83DDE040B5A7DB1901 /* CallActivityService.swift */; };
 		29CCCE916197FD0F9635641A /* SystemStatsService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 692B27F75F6B149D7398F933 /* SystemStatsService.swift */; };
@@ -89,6 +90,7 @@
 		FAAE13DECFE58FFB785E650F /* KeepAwakeService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KeepAwakeService.swift"; sourceTree = "<group>"; };
 		0A29AAFCAF05B30D4C744352 /* UpdateService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UpdateService.swift"; sourceTree = "<group>"; };
 		D31F2442CA03C81DC5F5B76A /* AccessibilitySupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AccessibilitySupport.swift"; sourceTree = "<group>"; };
+		3668F5CB50888EC51136973D /* NotchTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NotchTheme.swift"; sourceTree = "<group>"; };
 		F5559668CE9FC8E34D6EC116 /* MediaRemoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MediaRemoteService.swift"; sourceTree = "<group>"; };
 		B56C4E83DDE040B5A7DB1901 /* CallActivityService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CallActivityService.swift"; sourceTree = "<group>"; };
 		692B27F75F6B149D7398F933 /* SystemStatsService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SystemStatsService.swift"; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 			children = (
 				CD19DD7E77AE98686BB8D25E /* AnimationConstants.swift */,
 				D31F2442CA03C81DC5F5B76A /* AccessibilitySupport.swift */,
+				3668F5CB50888EC51136973D /* NotchTheme.swift */,
 				8A53279D0109A76C3399AE0E /* CollapsedView.swift */,
 				5C355D231B49DA2B92ED490A /* ExpandedView.swift */,
 				1C23B0262119A65C4F596E2A /* NotchView.swift */,
@@ -474,6 +477,7 @@
 				5AE1C6CCE3162BFB553ED1D0 /* KeepAwakeService.swift in Sources */,
 				E41AD56AFF9315FE86F133AC /* UpdateService.swift in Sources */,
 				C6933E3A593E2B83BAB08015 /* AccessibilitySupport.swift in Sources */,
+				75D54756DDD37C4B701BE1A7 /* NotchTheme.swift in Sources */,
 				9E734A0FC7CEDFBBDAD7BE20 /* MediaRemoteService.swift in Sources */,
 				A1C4A1C9C5D748D4B7310B11 /* CallActivityService.swift in Sources */,
 				29CCCE916197FD0F9635641A /* SystemStatsService.swift in Sources */,
