@@ -57,11 +57,12 @@ struct MusicView: View {
     }
 
     private var nowPlaying: some View {
-        HStack(alignment: .center, spacing: 20) {
+        // With lyrics showing the three columns share the width, so everything tightens a little.
+        HStack(alignment: .center, spacing: showsLyrics ? 16 : 20) {
             Button {
                 media.openCurrentMedia()
             } label: {
-                ArtworkView(image: media.artwork, palette: palette)
+                ArtworkView(image: media.artwork, palette: palette, size: showsLyrics ? 108 : 116)
             }
             .buttonStyle(.plain)
             .help("Open the playing song or video")
@@ -76,7 +77,9 @@ struct MusicView: View {
                             .layoutPriority(1)
                     }
                     Spacer(minLength: 8)
-                    if media.sourceVolume != nil {
+                    // Wide layout: inline slider here. With lyrics showing, the
+                    // volume button sits at the right end of the controls instead.
+                    if media.sourceVolume != nil && !showsLyrics {
                         SourceVolumeControl(media: media, palette: palette)
                     }
                 }
@@ -112,17 +115,21 @@ struct MusicView: View {
                 HStack(spacing: 0) {
                     outputButton
                     Spacer(minLength: 8)
-                    PlaybackControlsView(media: media)
+                    PlaybackControlsView(media: media, compact: showsLyrics)
                     Spacer(minLength: 8)
-                    // Mirrors the output button's width so the controls stay centred.
-                    Color.clear.frame(width: 28, height: 1)
+                    // Mirrors the output button so the controls stay centred.
+                    if media.sourceVolume != nil && showsLyrics {
+                        SourceVolumeControl(media: media, palette: palette, compact: true)
+                    } else {
+                        Color.clear.frame(width: 28, height: 1)
+                    }
                 }
             }
-            .frame(minWidth: 200, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(minWidth: 190, maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
 
             if showsLyrics {
                 MusicLyricsPanel(media: media, lookup: lyrics, palette: palette)
-                    .frame(width: 200)
+                    .frame(width: 184)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
@@ -296,6 +303,8 @@ private struct SourcePickerList: View {
 private struct SourceVolumeControl: View {
     @ObservedObject var media: MediaRemoteService
     let palette: MediaArtworkPalette
+    /// Round speaker button (matching the output button) that opens the slider.
+    var compact = false
     @State private var restoreLevel: Double = 0.6
     @State private var showsSlider = false
 
@@ -303,31 +312,34 @@ private struct SourceVolumeControl: View {
     private var level: Double { media.sourceVolume ?? 0 }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) {
-                muteButton
-                slider.frame(width: 78)
-            }
-            // Narrow layouts (lyrics showing): a speaker button that opens the slider.
-            Button { showsSlider.toggle() } label: {
-                Image(systemName: symbol(for: level))
-                    .font(.notch(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
-                    .frame(width: 24, height: 20)
-                    .background(Capsule().fill(Color.white.opacity(showsSlider ? 0.12 : 0.06)))
-            }
-            .buttonStyle(.plain)
-            .help("\(playerName) volume")
-            .accessibilityLabel("\(playerName) volume, \(Int((level * 100).rounded())) percent")
-            .popover(isPresented: $showsSlider, arrowEdge: .bottom) {
-                HStack(spacing: 8) {
+        Group {
+            if !compact {
+                HStack(spacing: 6) {
                     muteButton
-                    slider.frame(width: 150)
-                    Text("\(Int((level * 100).rounded()))%")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .frame(width: 34, alignment: .trailing)
+                    slider.frame(width: 78)
                 }
-                .padding(10)
+            } else {
+                Button { showsSlider.toggle() } label: {
+                    Image(systemName: symbol(for: level))
+                        .font(.notch(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(Color.white.opacity(showsSlider ? 0.14 : 0.08)))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .help("\(playerName) volume")
+                .accessibilityLabel("\(playerName) volume, \(Int((level * 100).rounded())) percent")
+                .popover(isPresented: $showsSlider, arrowEdge: .bottom) {
+                    HStack(spacing: 8) {
+                        muteButton
+                        slider.frame(width: 150)
+                        Text("\(Int((level * 100).rounded()))%")
+                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    .padding(10)
+                }
             }
         }
         .help("Volume for \(playerName) only; your Mac's volume doesn't change")
@@ -924,13 +936,14 @@ struct ScrubberView: View {
 
 struct PlaybackControlsView: View {
     @ObservedObject var media: MediaRemoteService
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 18) {
+        HStack(spacing: compact ? 10 : 18) {
             Button { media.prevTrack() } label: {
                 Image(systemName: "backward.fill")
                     .font(.notch(size: 18))
-                    .frame(width: 36, height: 36)
+                    .frame(width: compact ? 30 : 36, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableButtonStyle())
@@ -952,7 +965,7 @@ struct PlaybackControlsView: View {
             Button { media.nextTrack() } label: {
                 Image(systemName: "forward.fill")
                     .font(.notch(size: 18))
-                    .frame(width: 36, height: 36)
+                    .frame(width: compact ? 30 : 36, height: 36)
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableButtonStyle())
