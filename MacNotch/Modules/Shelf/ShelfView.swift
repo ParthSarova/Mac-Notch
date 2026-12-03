@@ -143,35 +143,53 @@ final class DirectoryWatcher {
 struct ShelfView: View {
     @StateObject private var store = ShelfStore.shared
     @State private var dropTargeted = false
+    @State private var showClearAlert = false
 
-    private let columns = [GridItem(.adaptive(minimum: 72), spacing: 10)]
+    private let columns = [GridItem(.adaptive(minimum: 84), spacing: 10)]
+    private var tint: Color { NotchTab.shelf.accent }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Drop target header
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(
-                        dropTargeted ? Color.blue : Color.white.opacity(0.2),
-                        style: StrokeStyle(lineWidth: 2, dash: [6])
-                    )
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(dropTargeted ? Color.blue.opacity(0.1) : Color.clear)
-                    )
-                    .frame(height: 50)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "tray.and.arrow.down")
-                        .font(.notch(size: 16))
-                        .foregroundStyle(dropTargeted ? .blue : .white.opacity(0.4))
-                    Text("Drop files here")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(dropTargeted ? .blue : .white.opacity(0.4))
+        VStack(spacing: 8) {
+            // Drop zone
+            HStack(spacing: 10) {
+                IconBadge(systemName: "tray.and.arrow.down.fill", tint: tint, size: 30)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(dropTargeted ? "Release to add" : "Drop files here")
+                        .font(.notch(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text("Keep them handy, then drag them anywhere.")
+                        .font(.notch(size: 11))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                }
+                Spacer()
+                if !store.items.isEmpty {
+                    Button { showClearAlert = true } label: {
+                        Text("Clear")
+                            .font(.notch(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
+                            .padding(.horizontal, 11)
+                            .frame(height: 24)
+                            .background(Capsule().fill(Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(PressableButtonStyle())
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .frame(height: 52)
+            .background {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(tint.opacity(dropTargeted ? 0.22 : 0.08))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        tint.opacity(dropTargeted ? 0.9 : 0.35),
+                        style: StrokeStyle(lineWidth: 1.2, dash: [5, 4])
+                    )
+            }
+            .shadow(color: dropTargeted ? tint.opacity(0.5) : .clear, radius: 14)
+            .scaleEffect(dropTargeted ? 1.02 : 1)
+            .animation(AnimationConstants.snappy, value: dropTargeted)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
             .onDrop(of: [UTType.fileURL], isTargeted: $dropTargeted) { providers in
                 for provider in providers {
                     provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
@@ -185,40 +203,24 @@ struct ShelfView: View {
             }
 
             if store.items.isEmpty {
-                Spacer()
-                VStack(spacing: 8) {
-                    Image(systemName: "tray.2")
-                        .font(.notch(size: 36))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
-                    Text("Your shelf is empty")
-                        .font(.notch(size: 13))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                }
-                Spacer()
+                NotchEmptyState(systemName: "tray.2.fill", title: "Your shelf is empty", tint: tint)
             } else {
-                ScrollView {
+                ScrollView(showsIndicators: false) {
                     LazyVGrid(columns: columns, spacing: 10) {
                         ForEach(store.items) { item in
                             ShelfItemView(item: item)
                         }
                     }
-                    .padding(12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 4)
                 }
             }
-
-            // Footer
-            HStack {
-                Text("\(store.items.count) items")
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                Spacer()
-                Button("Clear") { store.clear() }
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.red.opacity(0.8))
-                    .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+        }
+        .alert("Clear the shelf?", isPresented: $showClearAlert) {
+            Button("Clear", role: .destructive) { store.clear() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Files stay where they are on your Mac; only the shelf is emptied.")
         }
     }
 }
@@ -231,23 +233,29 @@ struct ShelfItemView: View {
     @State private var isHovered = false
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                // File icon
+                // File icon on a glass tile
                 Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
                     .resizable()
-                    .frame(width: 48, height: 48)
-                    .shadow(radius: 3)
+                    .frame(width: 44, height: 44)
+                    .shadow(color: .black.opacity(0.35), radius: 4, y: 2)
+                    .frame(width: 66, height: 60)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.white.opacity(isHovered ? 0.12 : 0.06))
+                    )
 
                 // Remove button on hover
                 if isHovered {
                     Button {
                         store.remove(item: item)
                     } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.notch(size: 14))
-                            .foregroundStyle(.red)
-                            .background(Circle().fill(Color.black))
+                        Image(systemName: "xmark")
+                            .font(.notch(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(NotchTab.calendar.accent))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove from Shelf")
@@ -261,7 +269,9 @@ struct ShelfItemView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .frame(width: 72)
+        .frame(width: 84)
+        .scaleEffect(isHovered ? 1.04 : 1)
+        .animation(AnimationConstants.snappy, value: isHovered)
         .onHover { isHovered = $0 }
         .onTapGesture(count: 2) {
             NSWorkspace.shared.open(item.url)

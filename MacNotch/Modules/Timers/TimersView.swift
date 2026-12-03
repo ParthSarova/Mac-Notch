@@ -227,100 +227,115 @@ struct TimersView: View {
     @StateObject private var vm = TimerViewModel.shared
     @State private var showHistory = false
 
+    private static let presets = [1, 5, 10, 15, 25, 45]
+
+    private var isBreak: Bool { vm.mode == .pomodoro && vm.pomodoroPhase == .shortBreak }
+    private var tint: Color { isBreak ? NotchTab.system.accent : NotchTab.timers.accent }
+
+    private var phaseLabel: String {
+        switch vm.mode {
+        case .countdown: return vm.isRunning ? "Counting down" : "Countdown"
+        case .stopwatch: return vm.isRunning ? "Running" : "Stopwatch"
+        case .pomodoro: return isBreak ? "Break" : "Focus"
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 16) {
-            // Mode picker
-            Picker("Mode", selection: $vm.mode) {
-                ForEach(TimerViewModel.Mode.allCases, id: \.self) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .disabled(vm.isRunning)
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-
-            // Display
+        HStack(spacing: 28) {
             ZStack {
-                if vm.mode != .stopwatch {
-                    CircularProgress(progress: vm.progress,
-                                     color: vm.mode == .pomodoro && vm.pomodoroPhase == .shortBreak ? .green : .blue)
-                        .frame(width: 110, height: 110)
-                }
-
-                VStack(spacing: 4) {
+                GlowRing(
+                    progress: vm.mode == .stopwatch ? 1 : vm.progress,
+                    tint: vm.mode == .stopwatch ? tint.opacity(vm.isRunning ? 1 : 0.4) : tint,
+                    lineWidth: 9
+                )
+                VStack(spacing: 2) {
+                    SectionLabel(text: phaseLabel, tint: tint)
                     Text(vm.displayTime)
-                        .font(.notch(size: 32, weight: .thin, design: .monospaced))
-                        .foregroundStyle(.white)
+                        .font(.notch(size: 30, weight: .bold, design: .rounded))
                         .monospacedDigit()
-
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
                     if vm.mode == .pomodoro {
-                        Text(vm.pomodoroPhase == .focus ? "Focus" : "Break")
-                            .font(.notch(size: 11))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                         Text("Round \(vm.pomodoroRound)")
-                            .font(.notch(size: 11))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
+                            .font(.notch(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                     }
                 }
             }
+            .frame(width: 140, height: 140)
+            .accessibilityElement(children: .combine)
 
-            // Countdown configuration
-            if vm.mode == .countdown && !vm.isRunning {
-                HStack(spacing: 8) {
-                    Stepper("", value: $vm.countdownMinutes, in: 0...99)
-                        .labelsHidden()
-                    Text("\(vm.countdownMinutes)m")
-                        .font(.notch(size: 13))
-                        .foregroundStyle(.white)
-                    Stepper("", value: $vm.countdownSeconds, in: 0...59, step: 5)
-                        .labelsHidden()
-                    Text("\(vm.countdownSeconds)s")
-                        .font(.notch(size: 13))
-                        .foregroundStyle(.white)
-                }
-            }
+            VStack(alignment: .leading, spacing: 14) {
+                NotchSegmentedPicker(
+                    selection: $vm.mode,
+                    options: TimerViewModel.Mode.allCases.map { ($0, $0.rawValue) },
+                    tint: tint
+                )
+                .disabled(vm.isRunning)
+                .opacity(vm.isRunning ? 0.5 : 1)
 
-            // Controls
-            HStack(spacing: 20) {
-                Button { vm.reset() } label: {
-                    Image(systemName: "arrow.counterclockwise")
-                        .font(.notch(size: 16))
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
-                        .foregroundStyle(.white)
+                Group {
+                    switch vm.mode {
+                    case .countdown where !vm.isRunning:
+                        HStack(spacing: 6) {
+                            ForEach(Self.presets, id: \.self) { minutes in
+                                NotchChip(
+                                    title: "\(minutes)m",
+                                    isSelected: vm.countdownMinutes == minutes && vm.countdownSeconds == 0,
+                                    tint: tint
+                                ) {
+                                    vm.countdownMinutes = minutes
+                                    vm.countdownSeconds = 0
+                                }
+                                .accessibilityLabel("\(minutes) minutes")
+                            }
+                        }
+                    case .pomodoro:
+                        Text("\(AppState.shared.pomodoroDuration) min focus · \(AppState.shared.pomodoroBreak) min break")
+                            .font(.notch(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
+                            .frame(height: 26)
+                    default:
+                        Text(vm.isRunning ? "Keeps running while the notch is closed." : "Counts up from zero.")
+                            .font(.notch(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
+                            .frame(height: 26)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Reset")
 
-                Button {
-                    if vm.isRunning { vm.pause() } else { vm.start() }
-                } label: {
-                    Image(systemName: vm.isRunning ? "pause.fill" : "play.fill")
-                        .font(.notch(size: 20))
-                        .frame(width: 52, height: 52)
-                        .background(Circle().fill(Color.blue))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(vm.isRunning ? "Pause" : "Start")
+                HStack(spacing: 16) {
+                    Button { vm.reset() } label: {
+                        SecondaryCircleLabel(systemName: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .help("Reset")
+                    .accessibilityLabel("Reset")
 
-                Button { showHistory.toggle() } label: {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.notch(size: 16))
-                        .frame(width: 36, height: 36)
-                        .background(Circle().fill(Color.white.opacity(0.1)))
-                        .foregroundStyle(.white)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Session history")
-                .popover(isPresented: $showHistory) {
-                    SessionHistoryView(sessions: vm.sessionHistory)
+                    Button {
+                        if vm.isRunning { vm.pause() } else { vm.start() }
+                    } label: {
+                        PrimaryCircleLabel(systemName: vm.isRunning ? "pause.fill" : "play.fill", tint: tint, size: 50)
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .accessibilityLabel(vm.isRunning ? "Pause" : "Start")
+
+                    Button { showHistory.toggle() } label: {
+                        SecondaryCircleLabel(systemName: "clock.arrow.circlepath")
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                    .help("Session history")
+                    .accessibilityLabel("Session history")
+                    .popover(isPresented: $showHistory) {
+                        SessionHistoryView(sessions: vm.sessionHistory)
+                    }
                 }
             }
         }
+        .padding(.horizontal, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeInOut(duration: 0.4), value: isBreak)
         .onAppear { vm.refreshIdleDisplay() }
+        .onDisappear { showHistory = false }
         .onChange(of: vm.mode) { _ in vm.refreshIdleDisplay() }
         .onChange(of: vm.countdownMinutes) { _ in vm.refreshIdleDisplay() }
         .onChange(of: vm.countdownSeconds) { _ in vm.refreshIdleDisplay() }

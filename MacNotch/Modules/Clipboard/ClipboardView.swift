@@ -6,69 +6,77 @@ import SwiftUI
 struct ClipboardView: View {
     @StateObject private var store = ClipboardStore.shared
     @State private var showClearAlert = false
+    @FocusState private var searchFocused: Bool
+
+    private var tint: Color { NotchTab.clipboard.accent }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Search bar
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                TextField("Search clipboard…", text: $store.searchQuery)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(.white)
-                    .font(.notch(size: 13))
-                if !store.searchQuery.isEmpty {
-                    Button { store.searchQuery = "" } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(0.08))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-
-            // Item list
-            if store.visibleItems.isEmpty {
-                Spacer()
-                VStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.notch(size: 36))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
-                    Text("No clipboard history yet")
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.notch(size: 12, weight: .semibold))
+                        .foregroundStyle(searchFocused ? tint : .white.opacity(notchTextOpacity(0.6)))
+                    TextField("Search clipboard", text: $store.searchQuery)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(.white)
                         .font(.notch(size: 13))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
+                        .focused($searchFocused)
+                    if !store.searchQuery.isEmpty {
+                        Button { store.searchQuery = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
                 }
-                Spacer()
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .overlay(Capsule().stroke(searchFocused ? tint.opacity(0.6) : Color.white.opacity(0.08), lineWidth: 0.8))
+
+                Text("\(store.items.count)")
+                    .font(.notch(size: 11, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Capsule().fill(tint.opacity(0.16)))
+                    .accessibilityLabel("\(store.items.count) items")
+
+                Button { showClearAlert = true } label: {
+                    Text("Clear")
+                        .font(.notch(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
+                        .padding(.horizontal, 11)
+                        .frame(height: 24)
+                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(PressableButtonStyle())
+                .disabled(store.items.isEmpty)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+
+            if store.visibleItems.isEmpty {
+                NotchEmptyState(
+                    systemName: store.searchQuery.isEmpty ? "doc.on.clipboard" : "magnifyingglass",
+                    title: store.searchQuery.isEmpty ? "Nothing copied yet" : "No matches",
+                    message: store.searchQuery.isEmpty ? "Text, links, images and files you copy will show up here." : nil,
+                    tint: tint
+                )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 4) {
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(spacing: 2) {
                         ForEach(store.visibleItems) { item in
                             ClipboardItemRow(item: item, store: store)
                         }
                     }
-                    .padding(8)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, 6)
                 }
             }
-
-            // Footer
-            HStack {
-                Text("\(store.items.count) items")
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                Spacer()
-                Button("Clear") { showClearAlert = true }
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.red.opacity(0.8))
-                    .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
         }
         .alert("Clear clipboard history?", isPresented: $showClearAlert) {
             Button("Clear", role: .destructive) { store.clear() }
@@ -90,15 +98,19 @@ struct ClipboardItemRow: View {
         HStack(spacing: 10) {
             // Kind icon
             kindIcon
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(kindColor.opacity(0.2)))
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(kindColor.opacity(0.18))
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             // Content preview
             VStack(alignment: .leading, spacing: 2) {
                 contentPreview
                 Text(item.timestamp, style: .relative)
-                    .font(.notch(size: 10))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
+                    .font(.notch(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
             }
 
             Spacer()
@@ -112,7 +124,9 @@ struct ClipboardItemRow: View {
                     } label: {
                         Image(systemName: item.isPinned ? "pin.fill" : "pin")
                             .font(.notch(size: 12))
-                            .foregroundStyle(item.isPinned ? .yellow : .white.opacity(0.5))
+                            .foregroundStyle(item.isPinned ? NotchTab.notes.accent : .white.opacity(notchTextOpacity(0.7)))
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .help(item.isPinned ? "Unpin" : "Pin")
@@ -124,7 +138,9 @@ struct ClipboardItemRow: View {
                     } label: {
                         Image(systemName: "trash")
                             .font(.notch(size: 12))
-                            .foregroundStyle(.red.opacity(0.7))
+                            .foregroundStyle(NotchTab.calendar.accent)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .help("Delete")
@@ -137,15 +153,16 @@ struct ClipboardItemRow: View {
             if item.isPinned && !isHovered {
                 Image(systemName: "pin.fill")
                     .font(.notch(size: 10))
-                    .foregroundStyle(.yellow.opacity(0.7))
+                    .foregroundStyle(NotchTab.notes.accent)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.1) : Color.clear)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
         )
+        .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture { store.paste(item: item) }
         .animation(.easeInOut(duration: 0.15), value: isHovered)
@@ -168,7 +185,6 @@ struct ClipboardItemRow: View {
                 Image(nsImage: img)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .clipShape(Circle())
             } else {
                 Image(systemName: "photo")
                     .foregroundStyle(kindColor)
@@ -195,7 +211,7 @@ struct ClipboardItemRow: View {
         case .url:
             Text(item.text ?? "")
                 .font(.notch(size: 12))
-                .foregroundStyle(.blue.opacity(0.9))
+                .foregroundStyle(NotchTab.clipboard.accent)
                 .lineLimit(1)
         case .color:
             HStack(spacing: 6) {
@@ -227,12 +243,12 @@ struct ClipboardItemRow: View {
 
     private var kindColor: Color {
         switch item.kind {
-        case .text:  return .white
-        case .url:   return .blue
-        case .color: return .purple
-        case .email: return .orange
-        case .image: return .green
-        case .file:  return .yellow
+        case .text:  return NotchTab.settings.accent
+        case .url:   return NotchTab.clipboard.accent
+        case .color: return NotchTab.github.accent
+        case .email: return NotchTab.shelf.accent
+        case .image: return NotchTab.system.accent
+        case .file:  return NotchTab.timers.accent
         }
     }
 

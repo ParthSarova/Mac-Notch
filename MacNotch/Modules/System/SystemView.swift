@@ -9,37 +9,48 @@ struct SystemView: View {
     @EnvironmentObject var appState: AppState
 
     var body: some View {
-        ScrollView {
+        ScrollView(showsIndicators: false) {
             VStack(spacing: 10) {
-                // CPU & Memory
                 HStack(spacing: 10) {
-                    GaugeCard(title: "CPU", value: stats.cpuUsage / 100, label: String(format: "%.1f%%", stats.cpuUsage), color: cpuColor)
-                    GaugeCard(title: "RAM", value: stats.memUsage / 100, label: String(format: "%.0f%%", stats.memUsage), color: .purple)
+                    GaugeCard(
+                        title: "CPU",
+                        systemName: "cpu",
+                        value: stats.cpuUsage / 100,
+                        label: "\(Int(stats.cpuUsage.rounded()))%",
+                        tint: loadTint(stats.cpuUsage)
+                    )
+                    GaugeCard(
+                        title: "Memory",
+                        systemName: "memorychip",
+                        value: stats.memUsage / 100,
+                        label: "\(Int(stats.memUsage.rounded()))%",
+                        tint: NotchTab.github.accent
+                    )
+                    if let pct = stats.batteryPercent {
+                        BatteryCard(percent: pct, charging: stats.isCharging, onPower: stats.isConnectedToPower)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
-                // Battery
-                if let pct = stats.batteryPercent {
-                    BatteryCard(percent: pct, charging: stats.isCharging)
+                HStack(spacing: 10) {
+                    VolumeCard(audio: audio)
+                    KeepAwakeCard(appState: appState)
                 }
+                .fixedSize(horizontal: false, vertical: true)
 
-                // Volume slider
-                VolumeCard(audio: audio)
-
-                // Keep Awake
-                KeepAwakeCard(appState: appState)
-
-                // USB Drives
                 USBDrivesCard()
             }
-            .padding(12)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { stats.beginLiveStats() }
         .onDisappear { stats.endLiveStats() }
     }
 
-    private var cpuColor: Color {
-        stats.cpuUsage < 50 ? .green : stats.cpuUsage < 80 ? .orange : .red
+    private func loadTint(_ load: Double) -> Color {
+        load < 50 ? NotchTab.system.accent : load < 80 ? NotchTab.timers.accent : NotchTab.calendar.accent
     }
 }
 
@@ -47,32 +58,33 @@ struct SystemView: View {
 
 struct GaugeCard: View {
     let title: String
+    let systemName: String
     let value: Double   // 0–1
     let label: String
-    let color: Color
+    let tint: Color
 
     var body: some View {
-        VStack(spacing: 8) {
+        HStack(spacing: 12) {
             ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.1), lineWidth: 5)
-                Circle()
-                    .trim(from: 0, to: value)
-                    .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.5), value: value)
-                Text(label)
-                    .font(.notch(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
+                GlowRing(progress: value, tint: tint, lineWidth: 6)
+                Image(systemName: systemName)
+                    .font(.notch(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
             }
-            .frame(width: 60, height: 60)
-            Text(title)
-                .font(.notch(size: 11))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+            .frame(width: 46, height: 46)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(label)
+                    .font(.notch(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .contentTransition(.numericText())
+                SectionLabel(text: title)
+            }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .notchCard(tint: tint)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title): \(label)")
     }
 }
@@ -80,55 +92,83 @@ struct GaugeCard: View {
 struct BatteryCard: View {
     let percent: Int
     let charging: Bool
+    var onPower = false
+
+    private var tint: Color {
+        if charging || onPower { return NotchTab.system.accent }
+        if percent < 20 { return NotchTab.calendar.accent }
+        if percent < 40 { return NotchTab.timers.accent }
+        return NotchTab.system.accent
+    }
+
+    private var status: String {
+        if charging { return "Charging" }
+        if onPower { return "On power" }
+        return percent < 20 ? "Low battery" : "On battery"
+    }
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: charging ? "battery.100.bolt" : "battery.75")
-                .font(.notch(size: 22))
-                .foregroundStyle(percent < 20 ? .red : .green)
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
                 Text("\(percent)%")
-                    .font(.notch(size: 16, weight: .semibold))
+                    .font(.notch(size: 20, weight: .bold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.white)
-                Text(charging ? "Charging" : "On Battery")
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                if charging {
+                    Image(systemName: "bolt.fill")
+                        .font(.notch(size: 12, weight: .bold))
+                        .foregroundStyle(tint)
+                }
+                Spacer(minLength: 0)
             }
-            Spacer()
-            // Low battery warning
-            if percent < 20 && !charging {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
-                    .font(.notch(size: 16))
+            // Battery-shaped fill bar.
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.1))
+                    Capsule()
+                        .fill(LinearGradient(colors: [tint.opacity(0.7), tint], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(geometry.size.width * CGFloat(percent) / 100, 6))
+                        .shadow(color: tint.opacity(0.6), radius: 5)
+                }
             }
+            .frame(height: 7)
+            SectionLabel(text: status)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-        .accessibilityLabel("Battery \(percent) percent\(charging ? ", charging" : "")")
+        .frame(maxWidth: .infinity)
+        .notchCard(tint: tint)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Battery \(percent) percent, \(status)")
     }
 }
 
 struct VolumeCard: View {
     @ObservedObject var audio: AudioService
 
+    private var symbol: String {
+        switch audio.systemVolume {
+        case ..<0.01: return "speaker.slash.fill"
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
+    }
+
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.notch(size: 14))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-                .frame(width: 20)
+            IconBadge(systemName: symbol, tint: NotchTab.clipboard.accent)
             Slider(value: $audio.systemVolume, in: 0...1) { editing in
                 if !editing { audio.setSystemVolume(audio.systemVolume) }
             }
-            .tint(.white)
+            .tint(NotchTab.clipboard.accent)
+            .accessibilityLabel("System volume")
             Text("\(Int(audio.systemVolume * 100))%")
-                .font(.notch(size: 11, design: .monospaced))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                .frame(width: 32)
+                .font(.notch(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.75)))
+                .frame(width: 36, alignment: .trailing)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-        .accessibilityLabel("System volume \(Int(audio.systemVolume * 100)) percent")
+        .frame(maxWidth: .infinity)
+        .notchCard()
     }
 }
 
@@ -136,43 +176,58 @@ struct KeepAwakeCard: View {
     @ObservedObject var appState: AppState
     @State private var selectedDuration: KeepAwakeDuration = .indefinite
 
+    private var tint: Color { NotchTab.notes.accent }
+
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "cup.and.saucer.fill")
-                .font(.notch(size: 14))
-                .foregroundStyle(appState.keepAwakeEnabled ? .yellow : .white.opacity(0.4))
-
-            Toggle(isOn: $appState.keepAwakeEnabled) {
+            IconBadge(
+                systemName: "cup.and.saucer.fill",
+                tint: appState.keepAwakeEnabled ? tint : .white.opacity(0.7)
+            )
+            VStack(alignment: .leading, spacing: 1) {
                 Text("Keep Awake")
-                    .font(.notch(size: 13))
+                    .font(.notch(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
-            }
-            .toggleStyle(.switch)
-            .onChange(of: appState.keepAwakeEnabled) { enabled in
-                if enabled {
-                    KeepAwakeService.shared.enable(duration: selectedDuration.seconds)
-                } else {
-                    KeepAwakeService.shared.disable()
-                }
-            }
-
-            Spacer()
-
-            if appState.keepAwakeEnabled {
-                Picker("Keep awake duration", selection: $selectedDuration) {
-                    ForEach(KeepAwakeDuration.allCases, id: \.self) { dur in
-                        Text(dur.label).tag(dur)
+                if appState.keepAwakeEnabled {
+                    Menu {
+                        ForEach(KeepAwakeDuration.allCases, id: \.self) { duration in
+                            Button(duration.label) { selectedDuration = duration }
+                        }
+                    } label: {
+                        Text(selectedDuration.label)
+                            .font(.notch(size: 11, weight: .medium))
+                            .foregroundStyle(tint)
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.visible)
+                    .fixedSize()
+                    .accessibilityLabel("Keep awake duration, \(selectedDuration.label)")
+                } else {
+                    Text("Off")
+                        .font(.notch(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 }
+            }
+            Spacer(minLength: 4)
+            Toggle("Keep Awake", isOn: $appState.keepAwakeEnabled)
                 .labelsHidden()
-                .frame(width: 90)
-                .onChange(of: selectedDuration) { dur in
-                    KeepAwakeService.shared.enable(duration: dur.seconds)
-                }
+                .toggleStyle(.switch)
+                .tint(tint)
+                .controlSize(.small)
+        }
+        .frame(width: 210)
+        .notchCard(tint: appState.keepAwakeEnabled ? tint : nil)
+        .animation(.easeInOut(duration: 0.25), value: appState.keepAwakeEnabled)
+        .onChange(of: appState.keepAwakeEnabled) { enabled in
+            if enabled {
+                KeepAwakeService.shared.enable(duration: selectedDuration.seconds)
+            } else {
+                KeepAwakeService.shared.disable()
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .onChange(of: selectedDuration) { duration in
+            if appState.keepAwakeEnabled { KeepAwakeService.shared.enable(duration: duration.seconds) }
+        }
     }
 }
 
@@ -200,36 +255,35 @@ struct USBDrivesCard: View {
     @State private var drives: [URL] = []
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Volumes")
-                .font(.notch(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-
-            if drives.isEmpty {
-                Text("No external volumes")
-                    .font(.notch(size: 12))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-            } else {
-                ForEach(drives, id: \.self) { drive in
-                    HStack {
-                        Image(systemName: "externaldrive.fill")
-                            .foregroundStyle(.orange)
-                        Text(drive.lastPathComponent)
-                            .font(.notch(size: 12))
-                            .foregroundStyle(.white)
-                        Spacer()
-                        Button("Eject") {
-                            NSWorkspace.shared.unmountAndEjectDevice(atPath: drive.path)
-                        }
-                        .font(.notch(size: 11))
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                IconBadge(systemName: "externaldrive.fill", tint: NotchTab.shelf.accent)
+                Text(drives.isEmpty ? "No external drives" : "External drives")
+                    .font(.notch(size: 13, weight: .semibold))
+                    .foregroundStyle(drives.isEmpty ? .white.opacity(notchTextOpacity(0.65)) : .white)
+                Spacer()
+            }
+            ForEach(drives, id: \.self) { drive in
+                HStack {
+                    Text(drive.lastPathComponent)
+                        .font(.notch(size: 12, weight: .medium))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        NSWorkspace.shared.unmountAndEjectDevice(atPath: drive.path)
+                        loadDrives()
+                    } label: {
+                        Label("Eject", systemImage: "eject.fill")
+                            .font(.notch(size: 11, weight: .semibold))
+                            .foregroundStyle(NotchTab.shelf.accent)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Eject \(drive.lastPathComponent)")
                 }
+                .padding(.leading, 38)
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+        .notchCard()
         .onAppear { loadDrives() }
     }
 

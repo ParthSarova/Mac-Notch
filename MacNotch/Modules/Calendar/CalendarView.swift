@@ -81,57 +81,53 @@ struct CalendarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var tint: Color { NotchTab.calendar.accent }
+
     @ViewBuilder
     private var eventList: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text(Date(), style: .date)
-                    .font(.notch(size: 13, weight: .semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            // Header: weekday and date, like a calendar page.
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(Date().formatted(.dateTime.weekday(.wide)))
+                    .font(.notch(size: 18, weight: .bold))
                     .foregroundStyle(.white)
+                Text(Date().formatted(.dateTime.month(.wide).day()))
+                    .font(.notch(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
                 Spacer()
                 Button { service.refresh() } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                    SecondaryCircleLabel(systemName: "arrow.clockwise", size: 26)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .help("Refresh agenda")
                 .accessibilityLabel("Refresh agenda")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 10)
 
-            // Next event banner
-            if let next = service.nextEvent {
-                NextEventBanner(event: next, service: service)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 8)
-            }
-
-            // Event list
             if service.todayEvents.isEmpty {
-                Spacer()
-                VStack(spacing: 8) {
-                    Image(systemName: "calendar.badge.checkmark")
-                        .font(.notch(size: 36))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
-                    Text("No events today")
-                        .font(.notch(size: 13))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                }
-                Spacer()
+                NotchEmptyState(
+                    systemName: "calendar.badge.checkmark",
+                    title: "Nothing on today",
+                    message: "Your calendar is clear. Enjoy the free time.",
+                    tint: tint
+                )
             } else {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(service.todayEvents, id: \.eventIdentifier) { event in
-                            EventRow(event: event, service: service)
+                HStack(alignment: .top, spacing: 12) {
+                    if let next = service.nextEvent {
+                        NextEventBanner(event: next, service: service)
+                            .frame(width: 210)
+                    }
+                    ScrollView(showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(service.todayEvents, id: \.eventIdentifier) { event in
+                                EventRow(event: event, service: service, isNext: event.eventIdentifier == service.nextEvent?.eventIdentifier)
+                            }
                         }
                     }
-                    .padding(10)
                 }
             }
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
     }
 }
 
@@ -141,35 +137,43 @@ struct NextEventBanner: View {
     let event: EKEvent
     let service: CalendarService
 
+    private var tint: Color { NotchTab.calendar.accent }
+
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Next: \(event.title ?? "Event")")
-                    .font(.notch(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                SectionLabel(text: "Up next", tint: tint)
                 Text(event.startDate, style: .relative)
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                    .font(.notch(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
             }
-            Spacer()
+            Text(event.title ?? "Event")
+                .font(.notch(size: 15, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            Text("\(event.startDate, style: .time) – \(event.endDate, style: .time)")
+                .font(.notch(size: 12, weight: .medium))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+            Spacer(minLength: 4)
             if let meetingURL = service.meetingURL(for: event) {
-                Button("Join") {
+                Button {
                     NSWorkspace.shared.open(meetingURL)
+                } label: {
+                    Label("Join", systemImage: "video.fill")
+                        .font(.notch(size: 12, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .frame(height: 28)
+                        .background(Capsule().fill(Color.white))
+                        .shadow(color: tint.opacity(0.5), radius: 8)
                 }
-                .font(.notch(size: 11, weight: .semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Capsule().fill(Color.green))
-                .buttonStyle(.plain)
+                .buttonStyle(PressableButtonStyle())
                 .accessibilityLabel("Join meeting")
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.blue.opacity(0.2))
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .notchCard(tint: tint, padding: 14)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -178,34 +182,48 @@ struct NextEventBanner: View {
 struct EventRow: View {
     let event: EKEvent
     let service: CalendarService
+    var isNext = false
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            // Calendar color strip
-            RoundedRectangle(cornerRadius: 2)
-                .fill(Color(event.calendar.cgColor))
-                .frame(width: 4, height: 36)
+        let calendarColor = Color(event.calendar.cgColor)
+        let isPast = event.endDate < Date()
+        HStack(alignment: .top, spacing: 10) {
+            Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
+                .font(.notch(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                .frame(width: 58, alignment: .trailing)
+                .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: 2) {
+            // Timeline dot in the calendar's colour.
+            Circle()
+                .fill(calendarColor)
+                .frame(width: 8, height: 8)
+                .shadow(color: isNext ? calendarColor : .clear, radius: 4)
+                .padding(.top, 5)
+
+            VStack(alignment: .leading, spacing: 1) {
                 Text(event.title ?? "Event")
-                    .font(.notch(size: 12, weight: .medium))
+                    .font(.notch(size: 12, weight: isNext ? .bold : .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                Text("\(event.startDate, style: .time) – \(event.endDate, style: .time)")
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+                if !event.isAllDay {
+                    Text(durationText)
+                        .font(.notch(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                }
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
-            if let meetingURL = service.meetingURL(for: event) {
+            if let meetingURL = service.meetingURL(for: event), !isPast {
                 Button {
                     NSWorkspace.shared.open(meetingURL)
                 } label: {
                     Image(systemName: "video.fill")
-                        .font(.notch(size: 12))
-                        .foregroundStyle(.blue)
+                        .font(.notch(size: 11, weight: .semibold))
+                        .foregroundStyle(NotchTab.calendar.accent)
                 }
                 .buttonStyle(.plain)
                 .help("Join meeting")
@@ -213,13 +231,20 @@ struct EventRow: View {
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
+        .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.08) : Color.clear)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHovered ? Color.white.opacity(0.07) : Color.clear)
         )
         .onHover { isHovered = $0 }
-        .opacity(event.endDate < Date() ? 0.5 : 1)
+        .opacity(isPast ? 0.45 : 1)
+    }
+
+    private var durationText: String {
+        let minutes = Int(event.endDate.timeIntervalSince(event.startDate) / 60)
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60, rest = minutes % 60
+        return rest == 0 ? "\(hours) hr" : "\(hours) hr \(rest) min"
     }
 }
 

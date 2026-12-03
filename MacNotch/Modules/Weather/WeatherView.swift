@@ -138,53 +138,59 @@ struct WeatherView: View {
     @StateObject private var service = WeatherService.shared
     @EnvironmentObject var appState: AppState
 
-    var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 16) {
-                if !appState.weatherEnabled {
-                    VStack(spacing: 10) {
-                        Image(systemName: "cloud.sun")
-                            .font(.notch(size: 40))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                        Text("Weather is disabled")
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
-                        Text("Enable it in Settings to get local weather.")
-                            .font(.notch(size: 11))
-                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                            .multilineTextAlignment(.center)
-                        Button("Enable Weather") {
-                            appState.weatherEnabled = true
-                            service.requestAndFetch()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    }
-                } else if service.isLoading {
-                    ProgressView("Loading weather…")
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
-                } else if let err = service.errorMessage {
-                    VStack(spacing: 8) {
-                        Image(systemName: "wifi.slash").font(.notch(size: 32)).foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
-                        Text(err).font(.notch(size: 12)).foregroundStyle(.white.opacity(notchTextOpacity(0.5))).multilineTextAlignment(.center).padding(.horizontal, 20)
-                        Button("Try Again") { service.requestAndFetch() }.buttonStyle(.bordered).controlSize(.small)
-                    }
-                } else if let w = service.current {
-                    weatherContent(w)
-                } else {
-                    Button("Get Weather") { service.requestAndFetch() }
-                        .buttonStyle(.borderedProminent)
-                }
+    private var tint: Color { NotchTab.weather.accent }
 
-                Text("Powered by Open-Meteo.com — open-source, no API key, no tracking.")
-                    .font(.notch(size: 9))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.25)))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 20)
+    var body: some View {
+        VStack(spacing: 8) {
+            if !appState.weatherEnabled {
+                VStack(spacing: 12) {
+                    NotchEmptyState(
+                        systemName: "cloud.sun.fill",
+                        title: "Weather is off",
+                        message: "Turn it on to see local conditions. Uses Open-Meteo: no account, no tracking.",
+                        tint: tint
+                    )
+                    .frame(maxHeight: 150)
+                    Button {
+                        appState.weatherEnabled = true
+                        service.requestAndFetch()
+                    } label: {
+                        Text("Turn on Weather")
+                            .font(.notch(size: 12, weight: .bold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 16)
+                            .frame(height: 30)
+                            .background(Capsule().fill(Color.white))
+                    }
+                    .buttonStyle(PressableButtonStyle())
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if service.current == nil && (service.isLoading || service.errorMessage == nil) {
+                // Still waiting for location or the forecast; only a real error shows the error state.
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let w = service.current {
+                weatherContent(w)
+            } else {
+                VStack(spacing: 12) {
+                    NotchEmptyState(
+                        systemName: "wifi.slash",
+                        title: "Couldn’t load the weather",
+                        message: service.errorMessage,
+                        tint: tint
+                    )
+                    .frame(maxHeight: 150)
+                    Button("Try Again") { service.requestAndFetch() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 10)
-            .padding(.bottom, 12)
         }
+        .padding(.horizontal, 18)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
             if appState.weatherEnabled && service.current == nil {
@@ -195,30 +201,84 @@ struct WeatherView: View {
 
     @ViewBuilder
     private func weatherContent(_ w: WeatherData) -> some View {
-        VStack(spacing: 6) {
-            Image(systemName: w.sfSymbol)
-                .font(.notch(size: 52))
-                .foregroundStyle(.yellow.opacity(0.9))
-                .symbolRenderingMode(.multicolor)
-
-            Text("\(Int(w.temperature))\(w.unitSymbol)")
-                .font(.notch(size: 42, weight: .thin))
-                .foregroundStyle(.white)
-
-            Text(w.condition)
-                .font(.notch(size: 14))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
-
-            HStack(spacing: 16) {
-                Label("\(Int(w.windspeed)) km/h", systemImage: "wind")
-                    .font(.notch(size: 11))
-                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
+        let sky = w.skyColors
+        HStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                SectionLabel(text: "Now", tint: .white.opacity(0.8))
+                HStack(alignment: .top, spacing: 2) {
+                    Text("\(Int(w.temperature.rounded()))")
+                        .font(.notch(size: 58, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                    Text(w.unitSymbol)
+                        .font(.notch(size: 20, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.top, 10)
+                }
+                Text(w.condition)
+                    .font(.notch(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                HStack(spacing: 10) {
+                    Label("\(Int(w.windspeed.rounded())) km/h", systemImage: "wind")
+                    Button {
+                        service.requestAndFetch()
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Refresh weather")
+                }
+                .font(.notch(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.top, 4)
             }
+            Spacer(minLength: 0)
+            Image(systemName: w.sfSymbol)
+                .font(.notch(size: 70))
+                .symbolRenderingMode(.multicolor)
+                .shadow(color: sky.last?.opacity(0.8) ?? .clear, radius: 24)
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            // Sky gradient that follows the conditions.
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(LinearGradient(colors: sky, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(Color.white.opacity(0.15), lineWidth: 0.7)
+                )
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Text("Open-Meteo")
+                .font(.notch(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(0.6))
+                .padding(10)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
 
-            Button("Refresh") { service.requestAndFetch() }
-                .font(.notch(size: 11))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
-                .buttonStyle(.plain)
+extension WeatherData {
+    /// Background gradient for the conditions (WMO weather codes).
+    var skyColors: [Color] {
+        switch weatherCode {
+        case 0:
+            return [Color(red: 0.13, green: 0.45, blue: 0.95), Color(red: 0.36, green: 0.78, blue: 1.0)]
+        case 1, 2, 3:
+            return [Color(red: 0.22, green: 0.40, blue: 0.72), Color(red: 0.52, green: 0.66, blue: 0.86)]
+        case 45, 48:
+            return [Color(red: 0.32, green: 0.36, blue: 0.42), Color(red: 0.55, green: 0.59, blue: 0.64)]
+        case 51...67, 80...82:
+            return [Color(red: 0.16, green: 0.22, blue: 0.42), Color(red: 0.30, green: 0.44, blue: 0.64)]
+        case 71...77:
+            return [Color(red: 0.42, green: 0.55, blue: 0.75), Color(red: 0.78, green: 0.86, blue: 0.96)]
+        case 95...99:
+            return [Color(red: 0.18, green: 0.12, blue: 0.36), Color(red: 0.42, green: 0.30, blue: 0.62)]
+        default:
+            return [Color(red: 0.25, green: 0.32, blue: 0.45), Color(red: 0.45, green: 0.52, blue: 0.64)]
         }
     }
 }

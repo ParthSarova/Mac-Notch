@@ -245,17 +245,9 @@ final class NotchWindowController: NSWindowController {
     }
 
     private static func expandedHeight(for appState: AppState) -> CGFloat {
-        // The timer view needs room for its configuration and controls. The
-        // weather tab also gets extra height so its refresh control stays below
-        // the physical notch without forcing the content to compress upward.
-        let timerMinimumHeight: CGFloat = 430
-        let weatherMinimumHeight: CGFloat = 390
+        // The launcher grid needs extra room; every other tab fits the standard height.
         let launcherMinimumHeight: CGFloat = 600
         switch appState.activeTab {
-        case .timers:
-            return max(appState.expandedHeight, timerMinimumHeight)
-        case .weather:
-            return max(appState.expandedHeight, weatherMinimumHeight)
         case .launcher:
             return max(appState.expandedHeight, launcherMinimumHeight)
         default:

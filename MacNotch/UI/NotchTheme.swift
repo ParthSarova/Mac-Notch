@@ -140,3 +140,219 @@ enum NotchMetrics {
     static let collapsedShoulder: CGFloat = 6
     static let collapsedBottomRadius: CGFloat = 12
 }
+
+// MARK: - Shared building blocks for tab content
+
+/// Glass card used by every tab: faint fill, hairline edge, optional colour wash.
+struct NotchCardModifier: ViewModifier {
+    var tint: Color?
+    var padding: CGFloat
+    var cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        content
+            .padding(padding)
+            .background {
+                ZStack {
+                    shape.fill(Color.white.opacity(0.055))
+                    if let tint {
+                        shape.fill(
+                            LinearGradient(
+                                colors: [tint.opacity(0.2), tint.opacity(0.04)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    }
+                    shape.stroke(Color.white.opacity(0.08), lineWidth: 0.7)
+                }
+            }
+    }
+}
+
+extension View {
+    func notchCard(tint: Color? = nil, padding: CGFloat = 12, cornerRadius: CGFloat = 16) -> some View {
+        modifier(NotchCardModifier(tint: tint, padding: padding, cornerRadius: cornerRadius))
+    }
+}
+
+/// Coloured rounded-square icon, like Settings app badges.
+struct IconBadge: View {
+    let systemName: String
+    let tint: Color
+    var size: CGFloat = 28
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.notch(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(tint)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
+                    .fill(tint.opacity(0.18))
+            )
+            .accessibilityHidden(true)
+    }
+}
+
+/// Small uppercase label above a group of content.
+struct SectionLabel: View {
+    let text: String
+    var tint: Color?
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.notch(size: 10, weight: .bold, design: .rounded))
+            .tracking(1.1)
+            .foregroundStyle(tint ?? .white.opacity(notchTextOpacity(0.62)))
+    }
+}
+
+/// Progress ring with a colour gradient and a soft glow.
+struct GlowRing: View {
+    let progress: Double
+    let tint: Color
+    var lineWidth: CGFloat = 8
+
+    var body: some View {
+        let clamped = progress.isFinite ? min(max(progress, 0), 1) : 0
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(0.08), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    AngularGradient(
+                        colors: [tint.opacity(0.55), tint],
+                        center: .center,
+                        startAngle: .degrees(0),
+                        endAngle: .degrees(360 * max(clamped, 0.01))
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .shadow(color: tint.opacity(0.55), radius: lineWidth)
+        }
+        .animation(.easeInOut(duration: 0.4), value: clamped)
+    }
+}
+
+/// The main action in a tab: white circle with a dark glyph and an accent glow.
+struct PrimaryCircleLabel: View {
+    let systemName: String
+    var tint: Color
+    var size: CGFloat = 46
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.notch(size: size * 0.42, weight: .bold))
+            .foregroundStyle(.black)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Color.white))
+            .shadow(color: tint.opacity(0.6), radius: 12)
+            .contentTransition(.symbolEffect(.replace))
+    }
+}
+
+/// Secondary round control.
+struct SecondaryCircleLabel: View {
+    let systemName: String
+    var size: CGFloat = 34
+
+    var body: some View {
+        Image(systemName: systemName)
+            .font(.notch(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
+            .frame(width: size, height: size)
+            .background(Circle().fill(Color.white.opacity(0.09)))
+    }
+}
+
+/// Capsule segmented control whose selection slides and takes the tab colour.
+struct NotchSegmentedPicker<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(value: Value, title: String)]
+    var tint: Color
+    @Namespace private var namespace
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { index in
+                let option = options[index]
+                let isSelected = option.value == selection
+                Button {
+                    withAnimation(AnimationConstants.snappy) { selection = option.value }
+                } label: {
+                    Text(option.title)
+                        .font(.notch(size: 11, weight: .semibold))
+                        .foregroundStyle(isSelected ? tint : .white.opacity(notchTextOpacity(0.65)))
+                        .padding(.horizontal, 11)
+                        .frame(height: 26)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(tint.opacity(0.2))
+                                    .matchedGeometryEffect(id: "segment", in: namespace)
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+    }
+}
+
+/// Small selectable capsule, e.g. a timer preset.
+struct NotchChip: View {
+    let title: String
+    var isSelected = false
+    var tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.notch(size: 11, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(isSelected ? .black : .white.opacity(notchTextOpacity(0.8)))
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(isSelected ? tint : Color.white.opacity(0.08)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressableButtonStyle())
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Friendly empty state used across tabs.
+struct NotchEmptyState: View {
+    let systemName: String
+    let title: String
+    var message: String?
+    var tint: Color
+
+    var body: some View {
+        VStack(spacing: 10) {
+            IconBadge(systemName: systemName, tint: tint, size: 48)
+                .shadow(color: tint.opacity(0.4), radius: 14)
+            Text(title)
+                .font(.notch(size: 14, weight: .semibold))
+                .foregroundStyle(.white)
+            if let message {
+                Text(message)
+                    .font(.notch(size: 12))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+}
