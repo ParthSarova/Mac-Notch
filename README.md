@@ -7,6 +7,19 @@
 ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow)
 
+> [!IMPORTANT]
+> **Installed Mac Notch before it had automatic updates?** Your copy can't check for updates yet. Update it once by running these two commands in the folder you cloned it into:
+>
+> ```bash
+> git pull
+> ```
+>
+> ```bash
+> ./build_and_run.sh
+> ```
+>
+> After that, Mac Notch tells you when a new version is out and installs it for you. See [Updating](#updating).
+
 ---
 
 ## Screenshots
