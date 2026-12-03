@@ -368,15 +368,17 @@ final class NowPlayingOverlayWindowController: NSWindowController {
             let musicPlaying = trackTitle != nil && isPlaying
             if isShowingIntro {
                 self.showIntro()
-            } else if isFullScreen {
-                // Keep full-screen video and games clear of the pill.
+            } else if isFullScreen && !AppState.shared.hasPhysicalNotch {
+                // Without a notch there is no spare strip; keep full-screen content clear.
                 self.endPeek(animated: false)
                 self.hideActivity()
             } else if (isCallActive || musicPlaying || isTimerActive) && !isExpanded {
                 let wasHidden = self.window?.isVisible != true || (self.window?.alphaValue ?? 0) < 0.99
+                if isFullScreen { self.endPeek(animated: false) }
+                PillPresentation.shared.isSlim = isFullScreen
                 self.showActivity()
                 // Music just started while the notch is closed: introduce the song.
-                if wasHidden && musicPlaying && !isCallActive { self.peek() }
+                if wasHidden && musicPlaying && !isCallActive && !isFullScreen { self.peek() }
             } else {
                 self.endPeek(animated: false)
                 self.hideActivity()
@@ -414,7 +416,8 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     }
 
     private func peek() {
-        guard let panel = window, !AccessibilitySettings.shared.reduceMotionPreferred else { return }
+        guard let panel = window, !AccessibilitySettings.shared.reduceMotionPreferred,
+              !PillPresentation.shared.isSlim else { return }
         peekGeneration += 1
         let generation = peekGeneration
         PillPresentation.shared.isPeeking = true
@@ -435,7 +438,7 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         peekGeneration += 1
         PillPresentation.shared.isPeeking = false
         guard let panel = window, !showingIntro else { return }
-        let frame = Self.activityFrame(screen: NotchDetector.targetScreen())
+        let frame = Self.activityFrame(screen: NotchDetector.targetScreen(), slim: PillPresentation.shared.isSlim)
         if animated {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.3
@@ -450,7 +453,11 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     private func showActivity() {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
-        let frame = Self.activityFrame(screen: screen, peeking: PillPresentation.shared.isPeeking)
+        let frame = Self.activityFrame(
+            screen: screen,
+            peeking: PillPresentation.shared.isPeeking,
+            slim: PillPresentation.shared.isSlim
+        )
         let shouldAnimate = !panel.isVisible || showingIntro || panel.alphaValue < 0.99
         visibilityGeneration += 1
         showingIntro = false
@@ -497,11 +504,14 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         geometrySyncWorkItem = nil
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
-        let frame = showingIntro ? Self.introFrame(screen: screen) : Self.activityFrame(screen: screen)
+        PillPresentation.shared.isSlim = FullScreenMonitor.shared.isFrontAppFullScreen
+        let frame = showingIntro
+            ? Self.introFrame(screen: screen)
+            : Self.activityFrame(screen: screen, slim: PillPresentation.shared.isSlim)
         panel.setFrame(frame, display: true)
         if AppState.shared.isShowingStartupIntro {
             showIntro()
-        } else if !FullScreenMonitor.shared.isFrontAppFullScreen,
+        } else if !(FullScreenMonitor.shared.isFrontAppFullScreen && !AppState.shared.hasPhysicalNotch),
                   !AppState.shared.isExpanded,
                   CallActivityService.shared.isCallActive
                     || (MediaRemoteService.shared.trackTitle != nil && MediaRemoteService.shared.isPlaying)
@@ -535,14 +545,15 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         }
     }
 
-    private static func activityFrame(screen: NSScreen, peeking: Bool = false) -> NSRect {
+    private static func activityFrame(screen: NSScreen, peeking: Bool = false, slim: Bool = false) -> NSRect {
         let hasNotch = NotchDetector.hasPhysicalNotch(on: screen)
         let notchWidth = NotchDetector.notchWidth(on: screen)
         let shoulders = NotchMetrics.collapsedShoulder * 2
         let rowHeight = hasNotch ? NotchDetector.notchHeight(on: screen) : PillMetrics.rowHeightWithoutNotch
         var width = hasNotch ? notchWidth + PillMetrics.wingWidth * 2 + shoulders : 280
-        var height = rowHeight + PillMetrics.stripHeight
-        if peeking {
+        // Slim (full screen): no strip below the notch row, so nothing reaches the content.
+        var height = slim ? rowHeight : rowHeight + PillMetrics.stripHeight
+        if peeking && !slim {
             width = max(width, 360)
             height += PillMetrics.peekHeight
         }
@@ -656,6 +667,7 @@ final class FullScreenMonitor: ObservableObject {
 
     private var observers: [NSObjectProtocol] = []
     private var pendingCheck: DispatchWorkItem?
+    private var recheckTimer: Timer?
 
     private init() {
         let center = NSWorkspace.shared.notificationCenter
@@ -666,6 +678,20 @@ final class FullScreenMonitor: ObservableObject {
             })
         }
         check()
+        // While the pill has something to show, re-check now and then so a
+        // wrong answer can't stick until the next app or Space switch.
+        let timer = Timer(timeInterval: 4, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                let media = MediaRemoteService.shared
+                let busy = (media.trackTitle != nil && media.isPlaying)
+                    || AppState.shared.hasActiveCountdown
+                    || CallActivityService.shared.isCallActive
+                if busy && !AppState.shared.isExpanded { FullScreenMonitor.shared.check() }
+            }
+        }
+        timer.tolerance = 1.5
+        RunLoop.main.add(timer, forMode: .common)
+        recheckTimer = timer
     }
 
     /// Space switches animate; check once they have settled, and again shortly after.
@@ -679,7 +705,7 @@ final class FullScreenMonitor: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
     }
 
-    private func check() {
+    func check() {
         // nil means Mac Notch itself is in front: keep the last answer.
         guard let fullScreen = Self.frontAppIsFullScreen() else { return }
         if fullScreen != isFrontAppFullScreen { isFrontAppFullScreen = fullScreen }
@@ -705,25 +731,31 @@ final class FullScreenMonitor: ObservableObject {
             }
         }
 
-        // Fallback: full-screen windows park their title bar just above the
-        // screen, and the app's main window spans the full width below the notch.
-        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main,
-              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        // Fallback: in a full-screen Space macOS takes the menu bar off screen,
+        // and the app's window spans the full width. A maximised window keeps
+        // the menu bar, so it isn't mistaken for full screen.
+        guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
-        var hasParkedTitleBar = false
+        let menuBarLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
+        var menuBarOnScreen = false
         var hasFullWidthWindow = false
         for info in windows {
-            guard (info[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier,
-                  (info[kCGWindowLayer as String] as? Int) == 0,
-                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            guard let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
             let y = bounds["Y"] ?? 0
             let width = bounds["Width"] ?? 0
             let height = bounds["Height"] ?? 0
-            if y + height <= 0 && abs(width - screen.frame.width) < 2 { hasParkedTitleBar = true }
-            if abs(width - screen.frame.width) < 2 && height >= screen.frame.height - screen.safeAreaInsets.top - 2 {
+            let layer = info[kCGWindowLayer as String] as? Int
+            if layer == menuBarLevel && y >= 0 && height > 0 && abs(width - screen.frame.width) < 2 {
+                menuBarOnScreen = true
+            }
+            if layer == 0,
+               (info[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier,
+               abs(width - screen.frame.width) < 2,
+               height >= screen.frame.height - screen.safeAreaInsets.top - 2 {
                 hasFullWidthWindow = true
             }
         }
-        return hasParkedTitleBar && hasFullWidthWindow
+        return !menuBarOnScreen && hasFullWidthWindow
     }
 }

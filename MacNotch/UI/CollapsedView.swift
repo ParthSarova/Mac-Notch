@@ -55,6 +55,9 @@ final class PillPresentation: ObservableObject {
     static let shared = PillPresentation()
     /// True while the pill drops down to show the new song's title.
     @Published var isPeeking = false
+    /// Full screen on a notched Mac: only the wings beside the notch show, inside
+    /// the black strip apps don't draw into, so nothing covers the content.
+    @Published var isSlim = false
 }
 
 enum PillMetrics {
@@ -117,10 +120,10 @@ struct NowPlayingActivityView: View {
     private func pillBody(size: CGSize) -> some View {
         let hasNotch = appState.hasPhysicalNotch
         let rowHeight = hasNotch ? NotchDetector.notchHeight() : PillMetrics.rowHeightWithoutNotch
-        let peeking = pill.isPeeking && mode == .music
+        let peeking = pill.isPeeking && mode == .music && !pill.isSlim
         let shape = NotchShape(
             shoulderRadius: NotchMetrics.collapsedShoulder,
-            bottomRadius: peeking ? 22 : min(size.height / 2, 16)
+            bottomRadius: peeking ? 22 : min(size.height / 2, pill.isSlim ? 10 : 16)
         )
         let inset = NotchMetrics.collapsedShoulder + 10
         let notchGap = hasNotch ? NotchDetector.notchWidth() : 0
@@ -146,7 +149,7 @@ struct NowPlayingActivityView: View {
             }
             .padding(.horizontal, inset)
 
-            if mode == .music {
+            if mode == .music && !pill.isSlim {
                 progressStrip
                     .frame(height: 2.5)
                     .padding(.horizontal, NotchMetrics.collapsedShoulder + 20)
