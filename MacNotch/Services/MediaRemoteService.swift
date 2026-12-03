@@ -1400,8 +1400,19 @@ final class MediaRemoteService: ObservableObject {
             refreshPinnedSource(pinned, queryGeneration: queryGeneration, queueIfBusy: queueIfBusy)
             return
         }
+        // Also read the tab currently shown, directly. Otherwise, once it pauses,
+        // the scan can keep returning some other paused tab and the shown one
+        // looks like it is still playing (its clock keeps running).
+        let currentTarget = currentBrowserURL == nil ? nil : browserTarget(bundleIdentifier: currentBrowserBundleIdentifier)
+        let currentLocation = currentSourceLocation
         browserAutomationQueue.async { [weak self] in
-            let result = queryCurrentMedia()
+            let scanned = queryCurrentMedia()
+            var result = scanned
+            if scanned.snapshot?.isPlaying != true,
+               let currentTarget, let currentLocation,
+               let current = queryBrowserSource(target: currentTarget, location: currentLocation) {
+                result = MediaQueryOutcome(snapshot: current, browserError: nil)
+            }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.browserQueryInFlight = false
