@@ -357,17 +357,21 @@ final class NowPlayingOverlayWindowController: NSWindowController {
             AppState.shared.$isExpanded,
             AppState.shared.$isShowingStartupIntro
         )
-        .combineLatest(CallActivityService.shared.$isCallActive, timerActive)
+        .combineLatest(CallActivityService.shared.$isCallActive, timerActive, FullScreenMonitor.shared.$isFrontAppFullScreen)
         .removeDuplicates {
             $0.0.0 == $1.0.0 && $0.0.1 == $1.0.1 && $0.0.2 == $1.0.2 &&
-                $0.0.3 == $1.0.3 && $0.1 == $1.1 && $0.2 == $1.2
+                $0.0.3 == $1.0.3 && $0.1 == $1.1 && $0.2 == $1.2 && $0.3 == $1.3
         }
-        .sink { [weak self] activityState, isCallActive, isTimerActive in
+        .sink { [weak self] activityState, isCallActive, isTimerActive, isFullScreen in
             guard let self else { return }
             let (trackTitle, isPlaying, isExpanded, isShowingIntro) = activityState
             let musicPlaying = trackTitle != nil && isPlaying
             if isShowingIntro {
                 self.showIntro()
+            } else if isFullScreen {
+                // Keep full-screen video and games clear of the pill.
+                self.endPeek(animated: false)
+                self.hideActivity()
             } else if (isCallActive || musicPlaying || isTimerActive) && !isExpanded {
                 let wasHidden = self.window?.isVisible != true || (self.window?.alphaValue ?? 0) < 0.99
                 self.showActivity()
@@ -387,6 +391,7 @@ final class NowPlayingOverlayWindowController: NSWindowController {
             .sink { [weak self] _ in
                 let media = MediaRemoteService.shared
                 guard let self, media.trackTitle != nil, media.isPlaying,
+                      !FullScreenMonitor.shared.isFrontAppFullScreen,
                       !AppState.shared.isExpanded, !AppState.shared.isShowingStartupIntro,
                       !CallActivityService.shared.isCallActive,
                       self.window?.isVisible == true else { return }
@@ -496,9 +501,11 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         panel.setFrame(frame, display: true)
         if AppState.shared.isShowingStartupIntro {
             showIntro()
-        } else if CallActivityService.shared.isCallActive ||
-                    (MediaRemoteService.shared.trackTitle != nil && MediaRemoteService.shared.isPlaying),
-                  !AppState.shared.isExpanded {
+        } else if !FullScreenMonitor.shared.isFrontAppFullScreen,
+                  !AppState.shared.isExpanded,
+                  CallActivityService.shared.isCallActive
+                    || (MediaRemoteService.shared.trackTitle != nil && MediaRemoteService.shared.isPlaying)
+                    || AppState.shared.hasActiveCountdown {
             showActivity()
         } else {
             hideActivity()
@@ -636,5 +643,87 @@ enum WindowContentHost {
         hostingView.autoresizingMask = [.width, .height]
         container.addSubview(hostingView)
         return container
+    }
+}
+
+/// Tracks whether the frontmost app is in full screen (e.g. a full-screen video),
+/// so the closed-notch pill can get out of the way.
+@MainActor
+final class FullScreenMonitor: ObservableObject {
+    static let shared = FullScreenMonitor()
+
+    @Published private(set) var isFrontAppFullScreen = false
+
+    private var observers: [NSObjectProtocol] = []
+    private var pendingCheck: DispatchWorkItem?
+
+    private init() {
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification,
+                     NSWorkspace.activeSpaceDidChangeNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { FullScreenMonitor.shared.scheduleCheck() }
+            })
+        }
+        check()
+    }
+
+    /// Space switches animate; check once they have settled, and again shortly after.
+    func scheduleCheck() {
+        pendingCheck?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.check()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { self?.check() }
+        }
+        pendingCheck = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+    }
+
+    private func check() {
+        // nil means Mac Notch itself is in front: keep the last answer.
+        guard let fullScreen = Self.frontAppIsFullScreen() else { return }
+        if fullScreen != isFrontAppFullScreen { isFrontAppFullScreen = fullScreen }
+    }
+
+    private static func frontAppIsFullScreen() -> Bool? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+
+        // Ask the app's focused window directly (needs Accessibility, which the
+        // hotkeys already use).
+        if AXIsProcessTrusted() {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            var window: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &window) == .success,
+               let window {
+                var value: CFTypeRef?
+                // swiftlint:disable:next force_cast
+                if AXUIElementCopyAttributeValue(window as! AXUIElement, "AXFullScreen" as CFString, &value) == .success,
+                   let isFullScreen = value as? Bool {
+                    return isFullScreen
+                }
+            }
+        }
+
+        // Fallback: full-screen windows park their title bar just above the
+        // screen, and the app's main window spans the full width below the notch.
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        var hasParkedTitleBar = false
+        var hasFullWidthWindow = false
+        for info in windows {
+            guard (info[kCGWindowOwnerPID as String] as? Int32) == app.processIdentifier,
+                  (info[kCGWindowLayer as String] as? Int) == 0,
+                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+            let y = bounds["Y"] ?? 0
+            let width = bounds["Width"] ?? 0
+            let height = bounds["Height"] ?? 0
+            if y + height <= 0 && abs(width - screen.frame.width) < 2 { hasParkedTitleBar = true }
+            if abs(width - screen.frame.width) < 2 && height >= screen.frame.height - screen.safeAreaInsets.top - 2 {
+                hasFullWidthWindow = true
+            }
+        }
+        return hasParkedTitleBar && hasFullWidthWindow
     }
 }

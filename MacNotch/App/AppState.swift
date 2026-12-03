@@ -74,6 +74,14 @@ final class AppState: ObservableObject {
     // MARK: - Hotkeys
     @Published var globalHotkey: HotkeyConfig = .init(key: .space, modifiers: [.control, .option])
 
+    /// A countdown or Pomodoro is running (shown in the closed-notch pill).
+    var hasActiveCountdown: Bool {
+        switch currentTimerState {
+        case .countdown, .pomodoro: return true
+        default: return false
+        }
+    }
+
     /// Tabs enabled in settings, in display order.
     var visibleTabs: [NotchTab] {
         NotchTab.allCases.filter { tab in
