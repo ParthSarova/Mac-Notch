@@ -67,6 +67,8 @@ struct GeneralSettingsView: View {
                     }
             }
 
+            AccessibilitySettingsSection()
+
             UpdateSettingsSection()
             Section("Clipboard") {
                 Stepper("History limit: \(appState.clipboardHistoryLimit)", value: $appState.clipboardHistoryLimit, in: 10...1000, step: 10)
@@ -518,6 +520,36 @@ private struct UpdateSettingsSection: View {
         case .installing: return "Installing update… the app will relaunch."
         case .failed(let message): return message
         case .unsupported: return "Updates work for builds made with build_and_run.sh."
+        }
+    }
+}
+
+// MARK: - Accessibility
+
+private struct AccessibilitySettingsSection: View {
+    @ObservedObject private var settings = AccessibilitySettings.shared
+
+    var body: some View {
+        Section("Accessibility") {
+            Picker("Text size", selection: $settings.textSize) {
+                ForEach(AccessibilitySettings.TextSize.allCases) { size in
+                    Text(size.title).tag(size)
+                }
+            }
+            Toggle("Increase contrast", isOn: $settings.increaseContrast)
+            Text("Also follows Increase contrast in System Settings → Accessibility → Display.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Toggle("Open the notch when the pointer rests on it", isOn: $settings.openOnHover)
+            if settings.openOnHover {
+                Slider(value: $settings.hoverDelay, in: 0.05...1.0, step: 0.05) {
+                    Text("Hover delay: \(String(format: "%.2f", settings.hoverDelay)) s")
+                }
+                .accessibilityValue("\(String(format: "%.2f", settings.hoverDelay)) seconds")
+            }
+            Text("Keyboard: open with ⌃⌥Space or double-tap Shift. Then ← → switch tabs, ⌘1–⌘9 jump to a tab, Space plays or pauses on Music, and Esc closes.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 }

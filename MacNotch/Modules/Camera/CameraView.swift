@@ -17,14 +17,14 @@ struct CameraView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     } else {
                         ProgressView("Starting camera…")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                     }
                     // Device picker
                     VStack {
                         Spacer()
                         HStack {
                             Spacer()
-                            Picker("", selection: $vm.selectedDeviceID) {
+                            Picker("Camera", selection: $vm.selectedDeviceID) {
                                 ForEach(vm.devices, id: \.uniqueID) { dev in
                                     Text(dev.localizedName).tag(dev.uniqueID)
                                 }

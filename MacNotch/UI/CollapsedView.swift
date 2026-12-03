@@ -51,6 +51,7 @@ struct CollapsedView: View {
 /// Click-through visual pill; playback controls remain in the expanded notch.
 struct NowPlayingActivityView: View {
     @EnvironmentObject private var appState: AppState
+    @ObservedObject private var accessibility = AccessibilitySettings.shared
     @StateObject private var media = MediaRemoteService.shared
     @StateObject private var callActivity = CallActivityService.shared
 
@@ -63,11 +64,11 @@ struct NowPlayingActivityView: View {
     private var callLabel: some View {
         HStack(spacing: 4) {
             Image(systemName: "phone.fill")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.notch(size: 11, weight: .semibold))
                 .foregroundStyle(.green)
             Text(callActivity.callAppName ?? "Call")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.notch(size: 10, weight: .medium))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
         }
@@ -75,7 +76,7 @@ struct NowPlayingActivityView: View {
 
     private var callDuration: some View {
         Text(callActivity.formattedDuration)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(.notch(size: 10, weight: .medium, design: .monospaced))
             .monospacedDigit()
             .foregroundStyle(.white)
             .lineLimit(1)
@@ -132,6 +133,7 @@ struct NowPlayingActivityView: View {
                     }
             }
         }
+        .id(accessibility.revision)
     }
 }
 
@@ -322,8 +324,8 @@ private struct NowPlayingArtworkView: View {
                     Image(nsImage: artwork).resizable().scaledToFill()
                 } else {
                     Image(systemName: "music.note")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.9))
+                        .font(.notch(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.white.opacity(0.12))
                 }
@@ -482,7 +484,7 @@ struct TimerIndicator: View {
 
     var body: some View {
         Text(remaining)
-            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+            .font(.notch(size: 10, weight: .semibold, design: .monospaced))
             .foregroundStyle(.orange)
             .onAppear { updateRemaining() }
             .onReceive(timer) { _ in updateRemaining() }
@@ -502,12 +504,12 @@ struct CallDurationIndicator: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "phone.fill")
-                .font(.system(size: 9, weight: .semibold))
+                .font(.notch(size: 9, weight: .semibold))
                 .foregroundStyle(.green)
             Text(service.formattedDuration)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.notch(size: 11, weight: .medium, design: .monospaced))
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(service.callAppName ?? "Call") call duration, \(service.formattedDuration)")
@@ -521,11 +523,11 @@ struct BatteryIndicator: View {
         if let pct = sysService.batteryPercent {
             HStack(spacing: 2) {
                 Image(systemName: batteryIcon(pct: pct, charging: sysService.isCharging))
-                    .font(.system(size: 11))
+                    .font(.notch(size: 11))
                     .foregroundStyle(sysService.isCharging ? .green : (pct < 20 ? .red : .white.opacity(0.7)))
                 Text("\(pct)%")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
             }
             .accessibilityLabel("Battery \(pct) percent\(sysService.isCharging ? ", charging" : "")")
         }
@@ -549,7 +551,7 @@ struct KeepAwakeIndicator: View {
     var body: some View {
         if appState.keepAwakeEnabled {
             Image(systemName: "cup.and.saucer.fill")
-                .font(.system(size: 11))
+                .font(.notch(size: 11))
                 .foregroundStyle(.yellow)
                 .accessibilityLabel("Keep Awake enabled")
         }
@@ -561,8 +563,8 @@ struct ClockView: View {
         // The clock shows hours and minutes, so redraw once a minute instead of every second.
         TimelineView(.everyMinute) { context in
             Text(context.date, style: .time)
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(.notch(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                 .accessibilityLabel("Current time")
         }
     }

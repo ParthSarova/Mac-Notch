@@ -67,6 +67,26 @@ final class AppState: ObservableObject {
     // MARK: - Hotkeys
     @Published var globalHotkey: HotkeyConfig = .init(key: .space, modifiers: [.control, .option])
 
+    /// Tabs enabled in settings, in display order.
+    var visibleTabs: [NotchTab] {
+        NotchTab.allCases.filter { tab in
+            switch tab {
+            case .music:     return musicEnabled
+            case .clipboard: return clipboardEnabled
+            case .shelf:     return shelfEnabled
+            case .timers:    return timersEnabled
+            case .calendar:  return calendarEnabled
+            case .system:    return systemStatsEnabled
+            case .notes:     return true
+            case .weather:   return weatherEnabled
+            case .github:    return githubEnabled
+            case .camera:    return cameraEnabled
+            case .launcher:  return true
+            case .settings:  return true
+            }
+        }
+    }
+
     // MARK: - Persistence (light UserDefaults — heavy data in dedicated stores)
     private init() { loadFromDefaults() }
 

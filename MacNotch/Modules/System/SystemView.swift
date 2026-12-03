@@ -62,13 +62,13 @@ struct GaugeCard: View {
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 0.5), value: value)
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.notch(size: 11, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.white)
             }
             .frame(width: 60, height: 60)
             Text(title)
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.notch(size: 11))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
         }
         .frame(maxWidth: .infinity)
         .padding(10)
@@ -84,22 +84,22 @@ struct BatteryCard: View {
     var body: some View {
         HStack(spacing: 12) {
             Image(systemName: charging ? "battery.100.bolt" : "battery.75")
-                .font(.system(size: 22))
+                .font(.notch(size: 22))
                 .foregroundStyle(percent < 20 ? .red : .green)
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(percent)%")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.notch(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                 Text(charging ? "Charging" : "On Battery")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
             }
             Spacer()
             // Low battery warning
             if percent < 20 && !charging {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)
-                    .font(.system(size: 16))
+                    .font(.notch(size: 16))
             }
         }
         .padding(12)
@@ -114,16 +114,16 @@ struct VolumeCard: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.notch(size: 14))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 .frame(width: 20)
             Slider(value: $audio.systemVolume, in: 0...1) { editing in
                 if !editing { audio.setSystemVolume(audio.systemVolume) }
             }
             .tint(.white)
             Text("\(Int(audio.systemVolume * 100))%")
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.5))
+                .font(.notch(size: 11, design: .monospaced))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 .frame(width: 32)
         }
         .padding(12)
@@ -139,12 +139,12 @@ struct KeepAwakeCard: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "cup.and.saucer.fill")
-                .font(.system(size: 14))
+                .font(.notch(size: 14))
                 .foregroundStyle(appState.keepAwakeEnabled ? .yellow : .white.opacity(0.4))
 
             Toggle(isOn: $appState.keepAwakeEnabled) {
                 Text("Keep Awake")
-                    .font(.system(size: 13))
+                    .font(.notch(size: 13))
                     .foregroundStyle(.white)
             }
             .toggleStyle(.switch)
@@ -159,7 +159,7 @@ struct KeepAwakeCard: View {
             Spacer()
 
             if appState.keepAwakeEnabled {
-                Picker("", selection: $selectedDuration) {
+                Picker("Keep awake duration", selection: $selectedDuration) {
                     ForEach(KeepAwakeDuration.allCases, id: \.self) { dur in
                         Text(dur.label).tag(dur)
                     }
@@ -202,26 +202,26 @@ struct USBDrivesCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Volumes")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
+                .font(.notch(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
 
             if drives.isEmpty {
                 Text("No external volumes")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .font(.notch(size: 12))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
             } else {
                 ForEach(drives, id: \.self) { drive in
                     HStack {
                         Image(systemName: "externaldrive.fill")
                             .foregroundStyle(.orange)
                         Text(drive.lastPathComponent)
-                            .font(.system(size: 12))
+                            .font(.notch(size: 12))
                             .foregroundStyle(.white)
                         Spacer()
                         Button("Eject") {
                             NSWorkspace.shared.unmountAndEjectDevice(atPath: drive.path)
                         }
-                        .font(.system(size: 11))
+                        .font(.notch(size: 11))
                         .buttonStyle(.plain)
                         .foregroundStyle(.orange)
                     }

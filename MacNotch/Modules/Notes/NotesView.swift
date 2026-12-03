@@ -13,7 +13,7 @@ struct NotesView: View {
             // Toolbar
             HStack {
                 Text("Quick Note")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.notch(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
@@ -27,7 +27,7 @@ struct NotesView: View {
                         }
                         Text("Save to Notes")
                     }
-                    .font(.system(size: 11))
+                    .font(.notch(size: 11))
                     .foregroundStyle(.yellow)
                 }
                 .buttonStyle(.plain)
@@ -41,13 +41,13 @@ struct NotesView: View {
             ZStack(alignment: .topLeading) {
                 if noteText.isEmpty {
                     Text("Type a quick note…")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .font(.notch(size: 13))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
                         .padding(8)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $noteText)
-                    .font(.system(size: 13))
+                    .font(.notch(size: 13))
                     .foregroundStyle(.white)
                     .scrollContentBackground(.hidden)
                     .background(Color.clear)
@@ -63,17 +63,17 @@ struct NotesView: View {
             // Footer
             HStack {
                 Text("\(noteText.count) characters")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
                 Spacer()
                 if let msg = savedMessage {
                     Text(msg)
-                        .font(.system(size: 11))
+                        .font(.notch(size: 11))
                         .foregroundStyle(.green.opacity(0.8))
                         .transition(.opacity)
                 }
                 Button("Clear") { noteText = "" }
-                    .font(.system(size: 11))
+                    .font(.notch(size: 11))
                     .foregroundStyle(.red.opacity(0.6))
                     .buttonStyle(.plain)
             }

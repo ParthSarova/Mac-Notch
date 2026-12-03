@@ -250,17 +250,17 @@ struct TimersView: View {
 
                 VStack(spacing: 4) {
                     Text(vm.displayTime)
-                        .font(.system(size: 32, weight: .thin, design: .monospaced))
+                        .font(.notch(size: 32, weight: .thin, design: .monospaced))
                         .foregroundStyle(.white)
                         .monospacedDigit()
 
                     if vm.mode == .pomodoro {
                         Text(vm.pomodoroPhase == .focus ? "Focus" : "Break")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .font(.notch(size: 11))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                         Text("Round \(vm.pomodoroRound)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .font(.notch(size: 11))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                     }
                 }
             }
@@ -271,12 +271,12 @@ struct TimersView: View {
                     Stepper("", value: $vm.countdownMinutes, in: 0...99)
                         .labelsHidden()
                     Text("\(vm.countdownMinutes)m")
-                        .font(.system(size: 13))
+                        .font(.notch(size: 13))
                         .foregroundStyle(.white)
                     Stepper("", value: $vm.countdownSeconds, in: 0...59, step: 5)
                         .labelsHidden()
                     Text("\(vm.countdownSeconds)s")
-                        .font(.system(size: 13))
+                        .font(.notch(size: 13))
                         .foregroundStyle(.white)
                 }
             }
@@ -285,7 +285,7 @@ struct TimersView: View {
             HStack(spacing: 20) {
                 Button { vm.reset() } label: {
                     Image(systemName: "arrow.counterclockwise")
-                        .font(.system(size: 16))
+                        .font(.notch(size: 16))
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.white.opacity(0.1)))
                         .foregroundStyle(.white)
@@ -297,7 +297,7 @@ struct TimersView: View {
                     if vm.isRunning { vm.pause() } else { vm.start() }
                 } label: {
                     Image(systemName: vm.isRunning ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20))
+                        .font(.notch(size: 20))
                         .frame(width: 52, height: 52)
                         .background(Circle().fill(Color.blue))
                         .foregroundStyle(.white)
@@ -307,7 +307,7 @@ struct TimersView: View {
 
                 Button { showHistory.toggle() } label: {
                     Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 16))
+                        .font(.notch(size: 16))
                         .frame(width: 36, height: 36)
                         .background(Circle().fill(Color.white.opacity(0.1)))
                         .foregroundStyle(.white)
@@ -354,13 +354,13 @@ struct SessionHistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Session History")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.notch(size: 12, weight: .semibold))
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
 
             if sessions.isEmpty {
                 Text("No sessions yet")
-                    .font(.system(size: 12))
+                    .font(.notch(size: 12))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
@@ -370,10 +370,10 @@ struct SessionHistoryView: View {
                         Image(systemName: sessionIcon(s.kind))
                             .frame(width: 20)
                         Text(formatDuration(s.duration))
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.notch(size: 12, design: .monospaced))
                         Spacer()
                         Text(s.date, style: .time)
-                            .font(.system(size: 11))
+                            .font(.notch(size: 11))
                             .foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, 12)

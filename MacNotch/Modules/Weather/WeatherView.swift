@@ -144,13 +144,13 @@ struct WeatherView: View {
                 if !appState.weatherEnabled {
                     VStack(spacing: 10) {
                         Image(systemName: "cloud.sun")
-                            .font(.system(size: 40))
-                            .foregroundStyle(.white.opacity(0.3))
+                            .font(.notch(size: 40))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
                         Text("Weather is disabled")
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                         Text("Enable it in Settings to get local weather.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.3))
+                            .font(.notch(size: 11))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
                             .multilineTextAlignment(.center)
                         Button("Enable Weather") {
                             appState.weatherEnabled = true
@@ -161,11 +161,11 @@ struct WeatherView: View {
                     }
                 } else if service.isLoading {
                     ProgressView("Loading weather…")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 } else if let err = service.errorMessage {
                     VStack(spacing: 8) {
-                        Image(systemName: "wifi.slash").font(.system(size: 32)).foregroundStyle(.white.opacity(0.3))
-                        Text(err).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5)).multilineTextAlignment(.center).padding(.horizontal, 20)
+                        Image(systemName: "wifi.slash").font(.notch(size: 32)).foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
+                        Text(err).font(.notch(size: 12)).foregroundStyle(.white.opacity(notchTextOpacity(0.5))).multilineTextAlignment(.center).padding(.horizontal, 20)
                         Button("Try Again") { service.requestAndFetch() }.buttonStyle(.bordered).controlSize(.small)
                     }
                 } else if let w = service.current {
@@ -176,8 +176,8 @@ struct WeatherView: View {
                 }
 
                 Text("Powered by Open-Meteo.com — open-source, no API key, no tracking.")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.white.opacity(0.25))
+                    .font(.notch(size: 9))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.25)))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 20)
             }
@@ -197,27 +197,27 @@ struct WeatherView: View {
     private func weatherContent(_ w: WeatherData) -> some View {
         VStack(spacing: 6) {
             Image(systemName: w.sfSymbol)
-                .font(.system(size: 52))
+                .font(.notch(size: 52))
                 .foregroundStyle(.yellow.opacity(0.9))
                 .symbolRenderingMode(.multicolor)
 
             Text("\(Int(w.temperature))\(w.unitSymbol)")
-                .font(.system(size: 42, weight: .thin))
+                .font(.notch(size: 42, weight: .thin))
                 .foregroundStyle(.white)
 
             Text(w.condition)
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(.notch(size: 14))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
 
             HStack(spacing: 16) {
                 Label("\(Int(w.windspeed)) km/h", systemImage: "wind")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
             }
 
             Button("Refresh") { service.requestAndFetch() }
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.4))
+                .font(.notch(size: 11))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 .buttonStyle(.plain)
         }
     }

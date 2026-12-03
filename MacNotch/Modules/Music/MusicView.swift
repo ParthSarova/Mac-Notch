@@ -19,18 +19,20 @@ struct MusicView: View {
             }
             .buttonStyle(.plain)
             .help("Open the playing song or video")
+            .accessibilityLabel(media.trackTitle.map { "Open \($0)" } ?? "Album artwork")
+            .accessibilityHint("Shows the player that is playing this song")
 
             // Track info + controls
             VStack(alignment: .leading, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(media.trackTitle ?? "Not Playing")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.notch(size: 14, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                     if let artist = media.artistName {
                         Text(artist)
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.7))
+                            .font(.notch(size: 12))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                             .lineLimit(1)
                     }
                 }
@@ -56,9 +58,9 @@ struct MusicView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "airplayaudio")
                         Text(currentDeviceName)
-                            .font(.system(size: 11))
+                            .font(.notch(size: 11))
                     }
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showOutputPicker) {
@@ -123,26 +125,26 @@ private struct MusicLyricsPanel: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 Image(systemName: "quote.opening")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.65))
+                    .font(.notch(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.65)))
                 Text("LYRICS")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(.notch(size: 10, weight: .semibold, design: .rounded))
                     .tracking(1.1)
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.68)))
                 Spacer()
                 if lookup.hasSynchronizedLyrics {
                     Circle()
                         .fill(Color.green.opacity(0.9))
                         .frame(width: 5, height: 5)
                     Text("LIVE")
-                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                        .font(.notch(size: 8, weight: .bold, design: .rounded))
                         .tracking(0.8)
                         .foregroundStyle(.green.opacity(0.9))
                 } else {
                     Text("LRCLIB")
-                        .font(.system(size: 8, weight: .medium))
+                        .font(.notch(size: 8, weight: .medium))
                         .tracking(0.5)
-                        .foregroundStyle(.white.opacity(0.32))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.32)))
                 }
             }
 
@@ -151,24 +153,24 @@ private struct MusicLyricsPanel: View {
                     ProgressView()
                         .controlSize(.small)
                     Text("Finding lyrics…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .font(.notch(size: 11))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else if lookup.lines.isEmpty {
                 VStack(alignment: .leading, spacing: 7) {
                     Image(systemName: "text.quote")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.35))
+                        .font(.notch(size: 16))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
                     Text(lookup.message)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .font(.notch(size: 11))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     Text("LYRICS VIA LRCLIB")
-                        .font(.system(size: 8, weight: .medium))
+                        .font(.notch(size: 8, weight: .medium))
                         .tracking(0.5)
-                        .foregroundStyle(.white.opacity(0.32))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.32)))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
@@ -222,7 +224,7 @@ private struct MusicLyricsPanel: View {
 
     private func lyricText(_ line: LyricLine) -> some View {
         Text(line.text)
-            .font(.system(size: 12, weight: line.id == activeLineIndex ? .semibold : .medium))
+            .font(.notch(size: 12, weight: line.id == activeLineIndex ? .semibold : .medium))
             .foregroundStyle(lineColor(for: line))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -509,8 +511,8 @@ struct ArtworkView: View {
                     .fill(Color.white.opacity(0.1))
                     .overlay {
                         Image(systemName: "music.note")
-                            .font(.system(size: 28))
-                            .foregroundStyle(.white.opacity(0.3))
+                            .font(.notch(size: 28))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
                     }
             }
         }
@@ -570,14 +572,25 @@ struct ScrubberView: View {
                 )
             }
             .frame(height: 16)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Playback position")
+            .accessibilityValue("\(formatTime(position)) of \(formatTime(duration))")
+            .accessibilityHint("Swipe up or down to skip 10 seconds")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: onSeek(min(position + 10, duration))
+                case .decrement: onSeek(max(position - 10, 0))
+                @unknown default: break
+                }
+            }
 
             HStack {
                 Text(formatTime(isDragging ? dragPos : position))
                 Spacer()
                 Text("-" + formatTime(max(0, duration - (isDragging ? dragPos : position))))
             }
-            .font(.system(size: 9, design: .monospaced))
-            .foregroundStyle(.white.opacity(0.5))
+            .font(.notch(size: 9, design: .monospaced))
+            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
         }
         .accessibilityLabel("Playback position")
     }
@@ -597,7 +610,7 @@ struct PlaybackControlsView: View {
             Spacer()
             Button { media.prevTrack() } label: {
                 Image(systemName: "backward.fill")
-                    .font(.system(size: 18))
+                    .font(.notch(size: 18))
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
@@ -606,7 +619,7 @@ struct PlaybackControlsView: View {
 
             Button { media.togglePlayPause() } label: {
                 Image(systemName: media.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 22))
+                    .font(.notch(size: 22))
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color.white.opacity(0.15)))
             }
@@ -616,7 +629,7 @@ struct PlaybackControlsView: View {
 
             Button { media.nextTrack() } label: {
                 Image(systemName: "forward.fill")
-                    .font(.system(size: 18))
+                    .font(.notch(size: 18))
                     .frame(width: 40, height: 40)
             }
             .buttonStyle(.plain)
@@ -635,7 +648,7 @@ struct AudioOutputPickerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Audio Output")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.notch(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.top, 8)
@@ -649,7 +662,7 @@ struct AudioOutputPickerView: View {
                             .opacity(audio.currentDeviceID == device.id ? 1 : 0)
                             .frame(width: 16)
                         Text(device.name)
-                            .font(.system(size: 13))
+                            .font(.notch(size: 13))
                         Spacer()
                     }
                     .padding(.horizontal, 8)

@@ -9,6 +9,9 @@ import Combine
 final class NotchWindowController: NSWindowController {
 
     private var outsideClickMonitor: Any?
+    private var keyboardMonitor: Any?
+    /// App that was frontmost before a keyboard open took focus; gets it back on close.
+    private var appToRestoreOnCollapse: NSRunningApplication?
     private var geometrySyncWorkItem: DispatchWorkItem?
     private var expandedLayoutCancellable: AnyCancellable?
     private var isFrameAnimationRunning = false
@@ -72,6 +75,7 @@ final class NotchWindowController: NSWindowController {
 
         // Dismiss when clicking anywhere outside the panel
         setupOutsideClickMonitor()
+        setupKeyboardNavigation()
     }
 
     required init?(coder: NSCoder) { fatalError("Use init()") }
@@ -81,11 +85,18 @@ final class NotchWindowController: NSWindowController {
         if let monitor = outsideClickMonitor {
             NSEvent.removeMonitor(monitor)
         }
+        if let monitor = keyboardMonitor {
+            NSEvent.removeMonitor(monitor)
+        }
         NotificationCenter.default.removeObserver(self)
     }
 
     // MARK: - Expand / Collapse
-    func expand() {
+    /// - Parameter focus: true when opened from the keyboard (hotkey, double-Shift,
+    ///   menu). The panel then takes keyboard focus so it can be used without a
+    ///   mouse. Hover opens never take focus, so typing elsewhere isn't interrupted.
+    func expand(focus: Bool = false) {
+        if focus { takeKeyboardFocus() }
         guard window != nil, !AppState.shared.isExpanded else { return }
         let screen = NotchDetector.targetScreen()
         let appState = AppState.shared
@@ -102,6 +113,78 @@ final class NotchWindowController: NSWindowController {
         let collapsed = Self.collapsedFrame(screen: screen)
         AppState.shared.isExpanded = false
         animateFrame(to: collapsed, duration: AnimationConstants.collapseDuration)
+        returnKeyboardFocus()
+    }
+
+    // MARK: - Keyboard focus & navigation
+    private func takeKeyboardFocus() {
+        guard let window else { return }
+        if !NSApp.isActive {
+            let frontmost = NSWorkspace.shared.frontmostApplication
+            if frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+                appToRestoreOnCollapse = frontmost
+            }
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    private func returnKeyboardFocus() {
+        guard let previousApp = appToRestoreOnCollapse else { return }
+        appToRestoreOnCollapse = nil
+        // If the user already clicked into another app, leave focus where they put it.
+        guard NSApp.isActive, !previousApp.isTerminated else { return }
+        previousApp.activate()
+    }
+
+    private func setupKeyboardNavigation() {
+        keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, let window = self.window, event.window === window,
+                  AppState.shared.isExpanded else { return event }
+            return MainActor.assumeIsolated { self.handleKey(event, in: window) } ? nil : event
+        }
+    }
+
+    /// Returns true when the key was handled.
+    @MainActor
+    private func handleKey(_ event: NSEvent, in window: NSWindow) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function, .capsLock])
+        // Leave text fields, the command palette and shortcuts with modifiers alone.
+        let isEditingText = window.firstResponder is NSText
+        let paletteOpen = CommandPaletteService.shared.isVisible
+        let appState = AppState.shared
+
+        switch event.keyCode {
+        case 53: // Esc
+            guard !paletteOpen else { return false }
+            if isEditingText { window.makeFirstResponder(nil); return true }
+            collapse()
+            return true
+        case 123, 124: // ← →
+            guard modifiers.isEmpty, !isEditingText, !paletteOpen else { return false }
+            let tabs = appState.visibleTabs
+            guard !tabs.isEmpty else { return false }
+            let current = tabs.firstIndex(of: appState.activeTab) ?? 0
+            let next = event.keyCode == 124
+                ? (current + 1) % tabs.count
+                : (current - 1 + tabs.count) % tabs.count
+            appState.activeTab = tabs[next]
+            NSAccessibility.post(
+                element: window,
+                notification: .announcementRequested,
+                userInfo: [.announcement: "\(tabs[next].title) tab", .priority: NSAccessibilityPriorityLevel.high.rawValue]
+            )
+            return true
+        case 49: // Space
+            // With Full Keyboard Access on, Space presses the focused control instead.
+            guard modifiers.isEmpty, !isEditingText, !paletteOpen,
+                  !NSApp.isFullKeyboardAccessEnabled, appState.activeTab == .music else { return false }
+            MediaRemoteService.shared.togglePlayPause()
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - Outside Click Dismissal

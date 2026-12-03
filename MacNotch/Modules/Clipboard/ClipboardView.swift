@@ -12,17 +12,18 @@ struct ClipboardView: View {
             // Search bar
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 TextField("Search clipboard…", text: $store.searchQuery)
                     .textFieldStyle(.plain)
                     .foregroundStyle(.white)
-                    .font(.system(size: 13))
+                    .font(.notch(size: 13))
                 if !store.searchQuery.isEmpty {
                     Button { store.searchQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
                 }
             }
             .padding(.horizontal, 12)
@@ -37,11 +38,11 @@ struct ClipboardView: View {
                 Spacer()
                 VStack(spacing: 8) {
                     Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.2))
+                        .font(.notch(size: 36))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
                     Text("No clipboard history yet")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(.notch(size: 13))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 }
                 Spacer()
             } else {
@@ -58,11 +59,11 @@ struct ClipboardView: View {
             // Footer
             HStack {
                 Text("\(store.items.count) items")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 Spacer()
                 Button("Clear") { showClearAlert = true }
-                    .font(.system(size: 11))
+                    .font(.notch(size: 11))
                     .foregroundStyle(.red.opacity(0.8))
                     .buttonStyle(.plain)
             }
@@ -96,8 +97,8 @@ struct ClipboardItemRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 contentPreview
                 Text(item.timestamp, style: .relative)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
             }
 
             Spacer()
@@ -110,22 +111,24 @@ struct ClipboardItemRow: View {
                         store.pin(item: item)
                     } label: {
                         Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 12))
+                            .font(.notch(size: 12))
                             .foregroundStyle(item.isPinned ? .yellow : .white.opacity(0.5))
                     }
                     .buttonStyle(.plain)
                     .help(item.isPinned ? "Unpin" : "Pin")
+                    .accessibilityLabel(item.isPinned ? "Unpin" : "Pin")
 
                     // Delete
                     Button {
                         store.delete(item: item)
                     } label: {
                         Image(systemName: "trash")
-                            .font(.system(size: 12))
+                            .font(.notch(size: 12))
                             .foregroundStyle(.red.opacity(0.7))
                     }
                     .buttonStyle(.plain)
                     .help("Delete")
+                    .accessibilityLabel("Delete")
                 }
                 .transition(.opacity)
             }
@@ -133,7 +136,7 @@ struct ClipboardItemRow: View {
             // Pin badge
             if item.isPinned && !isHovered {
                 Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
+                    .font(.notch(size: 10))
                     .foregroundStyle(.yellow.opacity(0.7))
             }
         }
@@ -146,8 +149,15 @@ struct ClipboardItemRow: View {
         .onHover { isHovered = $0 }
         .onTapGesture { store.paste(item: item) }
         .animation(.easeInOut(duration: 0.15), value: isHovered)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
-        .help("Tap to paste")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Pastes into the frontmost app")
+        // Pin and delete only appear on hover; expose them to VoiceOver and Full Keyboard Access too.
+        .accessibilityAction { store.paste(item: item) }
+        .accessibilityAction(named: item.isPinned ? "Unpin" : "Pin") { store.pin(item: item) }
+        .accessibilityAction(named: "Delete") { store.delete(item: item) }
+        .help("Click to paste")
     }
 
     @ViewBuilder
@@ -165,7 +175,7 @@ struct ClipboardItemRow: View {
             }
         default:
             Image(systemName: kindSymbol)
-                .font(.system(size: 14))
+                .font(.notch(size: 14))
                 .foregroundStyle(kindColor)
         }
     }
@@ -175,16 +185,16 @@ struct ClipboardItemRow: View {
         switch item.kind {
         case .image:
             Text("Image")
-                .font(.system(size: 13, weight: .medium))
+                .font(.notch(size: 13, weight: .medium))
                 .foregroundStyle(.white)
         case .file:
             Text(item.fileURLs?.first?.lastPathComponent ?? "File")
-                .font(.system(size: 13, weight: .medium))
+                .font(.notch(size: 13, weight: .medium))
                 .foregroundStyle(.white)
                 .lineLimit(1)
         case .url:
             Text(item.text ?? "")
-                .font(.system(size: 12))
+                .font(.notch(size: 12))
                 .foregroundStyle(.blue.opacity(0.9))
                 .lineLimit(1)
         case .color:
@@ -193,13 +203,13 @@ struct ClipboardItemRow: View {
                     Circle().fill(color).frame(width: 14, height: 14)
                 }
                 Text(item.text ?? "")
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.notch(size: 13, design: .monospaced))
                     .foregroundStyle(.white)
             }
         default:
             Text(item.text ?? "")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(.notch(size: 12))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
                 .lineLimit(2)
         }
     }

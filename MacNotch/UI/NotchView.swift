@@ -6,6 +6,7 @@ import SwiftUI
 struct NotchView: View {
     @EnvironmentObject var appState: AppState
     @StateObject private var vm = NotchViewModel()
+    @ObservedObject private var accessibility = AccessibilitySettings.shared
     @Environment(\.accessibilityReduceMotion) var reduceMotion
 
     var body: some View {
@@ -73,9 +74,15 @@ struct NotchView: View {
                     CollapsedView()
                         .environmentObject(appState)
                         .onTapGesture { vm.toggleExpand() }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint("Opens Mac Notch")
+                        .accessibilityAction { vm.toggleExpand() }
                         .transition(.opacity)
                 }
             }
+            // Text size and contrast are read when views are built; rebuild on change.
+            .id(accessibility.revision)
             .animation(
                 reduceMotion ? .linear(duration: 0.01) : AnimationConstants.expand,
                 value: appState.isExpanded
@@ -111,6 +118,10 @@ final class NotchViewModel: ObservableObject {
     private var hoverWorkItem: DispatchWorkItem?
 
     func handleHover(_ hovering: Bool) {
+        let settings = AccessibilitySettings.shared
+        // With hover-to-open turned off the notch only opens and closes on
+        // click, keyboard, or a click outside — never because the pointer moved.
+        guard settings.openOnHover else { return }
         hoverWorkItem?.cancel()
         if hovering {
             let item = DispatchWorkItem { [weak self] in
@@ -120,8 +131,8 @@ final class NotchViewModel: ObservableObject {
                 }
             }
             hoverWorkItem = item
-            // Brief delay to avoid accidental expansion while crossing the notch.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
+            // User-adjustable delay to avoid accidental expansion while crossing the notch.
+            DispatchQueue.main.asyncAfter(deadline: .now() + settings.hoverDelay, execute: item)
         } else {
             // Mouse exited the notch/panel -> collapse after short grace period
             let item = DispatchWorkItem { [weak self] in

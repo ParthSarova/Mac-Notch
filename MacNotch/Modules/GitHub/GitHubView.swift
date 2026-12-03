@@ -112,28 +112,32 @@ struct GitHubView: View {
             // Header
             HStack {
                 Image(systemName: "chevron.left.forwardslash.chevron.right")
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 Text("Pull Requests")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.notch(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
                     Task { await service.fetch() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.notch(size: 12))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 }
                 .buttonStyle(.plain)
+                .help("Refresh pull requests")
+                .accessibilityLabel("Refresh pull requests")
 
                 Button {
                     showConfig.toggle()
                 } label: {
                     Image(systemName: "gear")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.notch(size: 12))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 }
                 .buttonStyle(.plain)
+                .help("GitHub settings")
+                .accessibilityLabel("GitHub settings")
                 .popover(isPresented: $showConfig) {
                     GitHubConfigView()
                 }
@@ -144,23 +148,23 @@ struct GitHubView: View {
             if !appState.githubEnabled {
                 Spacer()
                 Text("Enable GitHub in Settings to track PRs.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.notch(size: 12))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 Spacer()
             } else if service.isLoading {
                 Spacer()
-                ProgressView("Fetching PRs…").foregroundStyle(.white.opacity(0.6))
+                ProgressView("Fetching PRs…").foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 Spacer()
             } else if let err = service.errorMessage {
                 Spacer()
-                Text(err).font(.system(size: 12)).foregroundStyle(.white.opacity(0.5))
+                Text(err).font(.notch(size: 12)).foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                     .multilineTextAlignment(.center).padding(.horizontal, 20)
                 Spacer()
             } else if service.pullRequests.isEmpty {
                 Spacer()
                 VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 32)).foregroundStyle(.green.opacity(0.5))
-                    Text("No open PRs").font(.system(size: 13)).foregroundStyle(.white.opacity(0.4))
+                    Image(systemName: "checkmark.circle").font(.notch(size: 32)).foregroundStyle(.green.opacity(0.5))
+                    Text("No open PRs").font(.notch(size: 13)).foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 }
                 Spacer()
             } else {
@@ -191,34 +195,34 @@ struct PRRow: View {
             HStack(spacing: 8) {
                 // PR number
                 Text("#\(pr.number)")
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.notch(size: 11, design: .monospaced))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                     .frame(width: 36, alignment: .trailing)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         if pr.isDraft {
-                            Text("Draft").font(.system(size: 9)).foregroundStyle(.white.opacity(0.4))
+                            Text("Draft").font(.notch(size: 9)).foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                                 .padding(.horizontal, 4).padding(.vertical, 1)
                                 .background(Capsule().fill(Color.white.opacity(0.1)))
                         }
                         Text(pr.title)
-                            .font(.system(size: 12))
+                            .font(.notch(size: 12))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
                     HStack(spacing: 4) {
-                        Text(pr.repoName).font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
-                        Text("·").foregroundStyle(.white.opacity(0.2))
-                        Text("@\(pr.user.login)").font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
+                        Text(pr.repoName).font(.notch(size: 10)).foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
+                        Text("·").foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
+                        Text("@\(pr.user.login)").font(.notch(size: 10)).foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
                     }
                 }
 
                 Spacer()
 
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.3)))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -229,6 +233,9 @@ struct PRRow: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(pr.isDraft ? "Draft " : "")pull request \(pr.number): \(pr.title), \(pr.repoName), by \(pr.user.login)")
+        .accessibilityHint("Opens on GitHub")
     }
 }
 
@@ -241,31 +248,31 @@ struct GitHubConfigView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("GitHub Configuration")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.notch(size: 13, weight: .semibold))
                 .padding(.top, 12)
 
             Text("Personal Access Token (read:org + repo scopes)")
-                .font(.system(size: 11))
+                .font(.notch(size: 11))
                 .foregroundStyle(.secondary)
             SecureField("ghp_…", text: $tokenInput)
                 .textFieldStyle(.roundedBorder)
                 .onAppear { tokenInput = appState.githubToken }
 
             Text("Repositories (one per line: owner/repo)")
-                .font(.system(size: 11))
+                .font(.notch(size: 11))
                 .foregroundStyle(.secondary)
             TextEditor(text: $repoInput)
-                .font(.system(size: 12))
+                .font(.notch(size: 12))
                 .frame(height: 80)
                 .border(Color.secondary.opacity(0.3))
                 .onAppear { repoInput = appState.githubRepos.joined(separator: "\n") }
 
             Text("Token is stored in your macOS Keychain and sent only to api.github.com when you fetch PRs.")
-                .font(.system(size: 10))
+                .font(.notch(size: 10))
                 .foregroundStyle(.secondary)
             if let message = saveError ?? appState.githubTokenStorageError {
                 Text(message)
-                    .font(.system(size: 10))
+                    .font(.notch(size: 10))
                     .foregroundStyle(.red)
             }
 

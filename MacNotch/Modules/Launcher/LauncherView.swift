@@ -20,15 +20,15 @@ struct LauncherView: View {
         VStack(spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "square.grid.2x2.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.8))
+                    .font(.notch(size: 14, weight: .semibold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("App Launcher")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.notch(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                     Text("Find and open apps without leaving the notch.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.55))
+                        .font(.notch(size: 10))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.55)))
                 }
                 Spacer()
             }
@@ -37,11 +37,11 @@ struct LauncherView: View {
 
             // Search
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.5))
+                Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 TextField("Search apps…", text: $query)
                     .textFieldStyle(.plain)
                     .foregroundStyle(.white)
-                    .font(.system(size: 13))
+                    .font(.notch(size: 13))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -54,8 +54,8 @@ struct LauncherView: View {
             if !apps.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Running")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(.notch(size: 10, weight: .semibold))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                         .padding(.horizontal, 14)
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -72,12 +72,12 @@ struct LauncherView: View {
 
             HStack {
                 Text("Applications")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.45))
+                    .font(.notch(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.45)))
                 Spacer()
                 Text("\(filteredApps.count)")
-                    .font(.system(size: 10, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .font(.notch(size: 10, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.35)))
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
@@ -87,8 +87,8 @@ struct LauncherView: View {
             ScrollView(.vertical, showsIndicators: false) {
                 if filteredApps.isEmpty {
                     Text(query.isEmpty ? "No apps found" : "No matching apps")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .font(.notch(size: 12))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.45)))
                         .frame(maxWidth: .infinity, minHeight: 100)
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 10)], spacing: 12) {
@@ -138,8 +138,8 @@ struct AppIconButton: View {
                         .frame(width: 42, height: 42)
                 }
                 Text(app.localizedName ?? "")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .frame(height: 24)
@@ -173,8 +173,8 @@ struct AppURLIconButton: View {
                     .resizable()
                     .frame(width: 42, height: 42)
                 Text(url.deletingPathExtension().lastPathComponent)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .font(.notch(size: 10))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .frame(height: 24)

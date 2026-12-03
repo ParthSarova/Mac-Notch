@@ -120,7 +120,7 @@ final class GlobalHotKeyService {
             let paletteModifiers: CGEventFlags = [.maskCommand, .maskShift]
             if keyCode == 35 && flags.contains(paletteModifiers) { // kVK_ANSI_P
                 DispatchQueue.main.async {
-                    NotificationCenter.default.post(name: Notification.Name("NotchShouldExpand"), object: nil)
+                    NotificationCenter.default.post(name: Notification.Name("NotchShouldExpandWithFocus"), object: nil)
                     CommandPaletteService.shared.show()
                 }
                 return nil

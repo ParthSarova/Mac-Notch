@@ -163,10 +163,10 @@ struct ShelfView: View {
 
                 HStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down")
-                        .font(.system(size: 16))
+                        .font(.notch(size: 16))
                         .foregroundStyle(dropTargeted ? .blue : .white.opacity(0.4))
                     Text("Drop files here")
-                        .font(.system(size: 12))
+                        .font(.notch(size: 12))
                         .foregroundStyle(dropTargeted ? .blue : .white.opacity(0.4))
                 }
             }
@@ -188,11 +188,11 @@ struct ShelfView: View {
                 Spacer()
                 VStack(spacing: 8) {
                     Image(systemName: "tray.2")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.2))
+                        .font(.notch(size: 36))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
                     Text("Your shelf is empty")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(.notch(size: 13))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 }
                 Spacer()
             } else {
@@ -209,11 +209,11 @@ struct ShelfView: View {
             // Footer
             HStack {
                 Text("\(store.items.count) items")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 Spacer()
                 Button("Clear") { store.clear() }
-                    .font(.system(size: 11))
+                    .font(.notch(size: 11))
                     .foregroundStyle(.red.opacity(0.8))
                     .buttonStyle(.plain)
             }
@@ -245,18 +245,19 @@ struct ShelfItemView: View {
                         store.remove(item: item)
                     } label: {
                         Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 14))
+                            .font(.notch(size: 14))
                             .foregroundStyle(.red)
                             .background(Circle().fill(Color.black))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Remove from Shelf")
                     .offset(x: 4, y: -4)
                 }
             }
 
             Text(item.url.lastPathComponent)
-                .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(.notch(size: 10))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
@@ -272,7 +273,13 @@ struct ShelfItemView: View {
             Divider()
             Button("Remove from Shelf") { store.remove(item: item) }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.url.lastPathComponent)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Opens the file. Drag to move it elsewhere.")
+        .accessibilityAction { NSWorkspace.shared.open(item.url) }
+        .accessibilityAction(named: "Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+        .accessibilityAction(named: "Remove from Shelf") { store.remove(item: item) }
     }
 }
 

@@ -60,6 +60,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: Notification.Name("NotchToggle"), object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleKnock),
                                                name: Notification.Name("NotchKnock"), object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleKeyboardExpand),
+                                               name: Notification.Name("NotchShouldExpandWithFocus"), object: nil)
 
         // Observe AppState for dock-icon toggle
         AppState.shared.$showInDock
@@ -110,12 +112,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchWindowController?.collapse()
     }
 
+    /// Hotkey, double-Shift and menu opens come from the keyboard: take focus.
     @objc private func handleToggle() {
         if AppState.shared.isExpanded {
             handleCollapse()
         } else {
-            handleExpand()
+            notchWindowController?.expand(focus: true)
         }
+    }
+
+    @objc private func handleKeyboardExpand() {
+        notchWindowController?.expand(focus: true)
     }
 
     @objc private func handleKnock() {
@@ -232,11 +239,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openNotch() {
-        notchWindowController?.expand()
+        notchWindowController?.expand(focus: true)
     }
 
     @MainActor @objc private func openCommandPalette() {
-        notchWindowController?.expand()
+        notchWindowController?.expand(focus: true)
         CommandPaletteService.shared.show()
     }
 

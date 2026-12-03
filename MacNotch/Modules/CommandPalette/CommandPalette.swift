@@ -177,7 +177,7 @@ struct CommandPaletteView: View {
                                 .foregroundStyle(.secondary)
                             TextField("Search tabs, actions, apps…", text: $service.query)
                                 .textFieldStyle(.plain)
-                                .font(.system(size: 16))
+                                .font(.notch(size: 16))
                                 .focused($searchFieldFocused)
                                 .onChange(of: service.query) { service.search($0) }
                                 .onSubmit { service.executeSelected() }
@@ -197,6 +197,12 @@ struct CommandPaletteView: View {
                                                 service.executeSelected()
                                             }
                                             .onHover { h in if h { service.selectedIndex = idx } }
+                                            .accessibilityElement(children: .combine)
+                                            .accessibilityAddTraits(isSelectedTraits(idx == service.selectedIndex))
+                                            .accessibilityAction {
+                                                service.selectedIndex = idx
+                                                service.executeSelected()
+                                            }
                                     }
                                 }
                                 .padding(6)
@@ -224,6 +230,10 @@ struct CommandPaletteView: View {
     }
 }
 
+private func isSelectedTraits(_ selected: Bool) -> AccessibilityTraits {
+    selected ? [.isButton, .isSelected] : .isButton
+}
+
 struct PaletteRow: View {
     let item: PaletteItem
     let isSelected: Bool
@@ -234,20 +244,20 @@ struct PaletteRow: View {
                 if let img = item.nsImage {
                     Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
                 } else if let iconName = item.icon {
-                    Image(systemName: iconName).font(.system(size: 15))
+                    Image(systemName: iconName).font(.notch(size: 15))
                 }
             }
             .frame(width: 24, height: 24)
             .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.system(size: 13, weight: .medium))
-                Text(item.subtitle).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(item.title).font(.notch(size: 13, weight: .medium))
+                Text(item.subtitle).font(.notch(size: 11)).foregroundStyle(.secondary)
             }
 
             Spacer()
 
-            Image(systemName: "return").font(.system(size: 11)).foregroundStyle(.tertiary)
+            Image(systemName: "return").font(.notch(size: 11)).foregroundStyle(.tertiary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)

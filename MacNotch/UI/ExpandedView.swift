@@ -11,25 +11,7 @@ struct ExpandedView: View {
     @StateObject private var clipboard = ClipboardStore.shared
     @StateObject private var callActivity = CallActivityService.shared
 
-    // Only show tabs that are enabled in AppState
-    private var visibleTabs: [NotchTab] {
-        NotchTab.allCases.filter { tab in
-            switch tab {
-            case .music:     return appState.musicEnabled
-            case .clipboard: return appState.clipboardEnabled
-            case .shelf:     return appState.shelfEnabled
-            case .timers:    return appState.timersEnabled
-            case .calendar:  return appState.calendarEnabled
-            case .system:    return appState.systemStatsEnabled
-            case .notes:     return true
-            case .weather:   return appState.weatherEnabled
-            case .github:    return appState.githubEnabled
-            case .camera:    return appState.cameraEnabled
-            case .launcher:  return true
-            case .settings:  return true
-            }
-        }
-    }
+    private var visibleTabs: [NotchTab] { appState.visibleTabs }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -152,14 +134,14 @@ private struct ActivityAndActionBar: View {
     private func glanceCard(icon: String, title: String, detail: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 10, weight: .semibold))
+                Image(systemName: icon).font(.notch(size: 10, weight: .semibold))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).lineLimit(1)
-                    Text(detail).font(.system(size: 9)).foregroundStyle(.white.opacity(0.5))
+                    Text(detail).font(.notch(size: 9)).foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 }
             }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.9))
+            .font(.notch(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
             .padding(.horizontal, 8)
             .frame(height: 36)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
@@ -170,16 +152,16 @@ private struct ActivityAndActionBar: View {
     private func callStatusCard(title: String, detail: String) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "phone.fill")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.notch(size: 10, weight: .semibold))
                 .foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                 Text(detail)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.notch(size: 9, design: .monospaced))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
             }
-            .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(.white.opacity(0.9))
+            .font(.notch(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
         }
         .padding(.horizontal, 8)
         .frame(height: 36)
@@ -191,8 +173,8 @@ private struct ActivityAndActionBar: View {
     private func actionButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.notch(size: 11, weight: .semibold))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
                 .frame(width: 36, height: 36)
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
         }
@@ -210,8 +192,9 @@ struct TabBarView: View {
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 2) {
-                ForEach(tabs) { tab in
-                    TabButton(tab: tab, isSelected: selected == tab) {
+                ForEach(Array(tabs.enumerated()), id: \.element) { index, tab in
+                    // ⌘1–⌘9 follow the order of the visible tabs.
+                    TabButton(tab: tab, isSelected: selected == tab, shortcutNumber: index < 9 ? index + 1 : nil) {
                         withAnimation(AnimationConstants.snappy) {
                             selected = tab
                         }
@@ -227,6 +210,7 @@ struct TabBarView: View {
 struct TabButton: View {
     let tab: NotchTab
     let isSelected: Bool
+    var shortcutNumber: Int?
     let action: () -> Void
 
     var body: some View {
@@ -235,7 +219,7 @@ struct TabButton: View {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(isSelected ? Color.white.opacity(0.15) : Color.clear)
                 Image(systemName: tab.iconName)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .font(.notch(size: 13, weight: isSelected ? .semibold : .regular))
                     .foregroundStyle(isSelected ? .white : .white.opacity(0.5))
             }
             .frame(width: 44, height: 44)
@@ -244,12 +228,23 @@ struct TabButton: View {
         .buttonStyle(.plain)
         .frame(width: 44, height: 44)
         .contentShape(Rectangle())
-        .accessibilityLabel(tab.title)
-        .help(tab.title)
-        .keyboardShortcut(KeyEquivalent(Character(String(tabs.firstIndex(where: { $0 == tab }).map { $0 + 1 } ?? 0))), modifiers: .command)
+        .accessibilityLabel("\(tab.title) tab")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help(shortcutNumber.map { "\(tab.title) (⌘\($0))" } ?? tab.title)
+        .modifier(TabShortcut(number: shortcutNumber))
     }
+}
 
-    private var tabs: [NotchTab] { NotchTab.allCases }
+private struct TabShortcut: ViewModifier {
+    let number: Int?
+
+    func body(content: Content) -> some View {
+        if let number, let digit = String(number).first {
+            content.keyboardShortcut(KeyEquivalent(digit), modifiers: .command)
+        } else {
+            content
+        }
+    }
 }
 
 // MARK: - Close Strip
@@ -267,7 +262,13 @@ struct CloseStrip: View {
         .onTapGesture {
             NotificationCenter.default.post(name: Notification.Name("NotchShouldCollapse"), object: nil)
         }
-        .accessibilityLabel("Collapse")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Close Mac Notch")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            NotificationCenter.default.post(name: Notification.Name("NotchShouldCollapse"), object: nil)
+        }
+        .help("Close (Esc)")
     }
 }
 
@@ -279,7 +280,7 @@ struct InNotchSettingsView: View {
         VStack(spacing: 8) {
             HStack {
                 Text("Quick Preferences")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.notch(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button {
@@ -289,7 +290,7 @@ struct InNotchSettingsView: View {
                         Image(systemName: "macwindow")
                         Text("Open Full Settings Window")
                     }
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.notch(size: 11, weight: .medium))
                     .foregroundStyle(.blue)
                 }
                 .buttonStyle(.plain)
@@ -320,8 +321,8 @@ struct InNotchSettingsView: View {
                         Toggle("System Stats", isOn: $appState.systemStatsEnabled)
                     }
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(.notch(size: 11))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
                 .padding(.horizontal, 14)
             }
         }

@@ -87,15 +87,17 @@ struct CalendarView: View {
             // Header
             HStack {
                 Text(Date(), style: .date)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.notch(size: 13, weight: .semibold))
                     .foregroundStyle(.white)
                 Spacer()
                 Button { service.refresh() } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.5))
+                        .font(.notch(size: 12))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
                 }
                 .buttonStyle(.plain)
+                .help("Refresh agenda")
+                .accessibilityLabel("Refresh agenda")
             }
             .padding(.horizontal, 14)
             .padding(.top, 10)
@@ -112,11 +114,11 @@ struct CalendarView: View {
                 Spacer()
                 VStack(spacing: 8) {
                     Image(systemName: "calendar.badge.checkmark")
-                        .font(.system(size: 36))
-                        .foregroundStyle(.white.opacity(0.2))
+                        .font(.notch(size: 36))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.2)))
                     Text("No events today")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(.notch(size: 13))
+                        .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
                 }
                 Spacer()
             } else {
@@ -143,18 +145,18 @@ struct NextEventBanner: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Next: \(event.title ?? "Event")")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.notch(size: 12, weight: .semibold))
                     .foregroundStyle(.white)
                 Text(event.startDate, style: .relative)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
             }
             Spacer()
             if let meetingURL = service.meetingURL(for: event) {
                 Button("Join") {
                     NSWorkspace.shared.open(meetingURL)
                 }
-                .font(.system(size: 11, weight: .semibold))
+                .font(.notch(size: 11, weight: .semibold))
                 .foregroundStyle(.black)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
@@ -187,12 +189,12 @@ struct EventRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(event.title ?? "Event")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.notch(size: 12, weight: .medium))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 Text("\(event.startDate, style: .time) – \(event.endDate, style: .time)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .font(.notch(size: 11))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.5)))
             }
 
             Spacer()
@@ -202,11 +204,12 @@ struct EventRow: View {
                     NSWorkspace.shared.open(meetingURL)
                 } label: {
                     Image(systemName: "video.fill")
-                        .font(.system(size: 12))
+                        .font(.notch(size: 12))
                         .foregroundStyle(.blue)
                 }
                 .buttonStyle(.plain)
                 .help("Join meeting")
+                .accessibilityLabel("Join meeting")
             }
         }
         .padding(.horizontal, 8)
@@ -231,14 +234,14 @@ struct PermissionPromptView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 36))
-                .foregroundStyle(.white.opacity(0.4))
+                .font(.notch(size: 36))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.4)))
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.notch(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
             Text(message)
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.notch(size: 12))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 20)
             Button("Grant Access", action: action)
@@ -255,14 +258,14 @@ struct PermissionDeniedView: View {
     var body: some View {
         VStack(spacing: 12) {
             Image(systemName: "lock.slash")
-                .font(.system(size: 36))
+                .font(.notch(size: 36))
                 .foregroundStyle(.red.opacity(0.6))
             Text("Permission Denied")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.notch(size: 14, weight: .semibold))
                 .foregroundStyle(.white)
             Text("Please grant access in System Settings.")
-                .font(.system(size: 12))
-                .foregroundStyle(.white.opacity(0.6))
+                .font(.notch(size: 12))
+                .foregroundStyle(.white.opacity(notchTextOpacity(0.6)))
             Button("Open System Settings") {
                 PermissionManager.shared.openSystemSettings(for: pane)
             }
