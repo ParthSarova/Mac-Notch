@@ -174,7 +174,7 @@ Mac Notch follows a **strict opt-in model**: it requests a permission only when 
 | Feature | Status | Limitation |
 |---|---|---|
 | **Time-synced lyrics** | Not implemented | No public macOS API provides time-synced lyrics. Apple Music lyrics require private entitlements. |
-| **Per-app volume mixer** | Audio output only | macOS does not provide a public API to set per-app volume independently. The system-level volume is adjusted via CoreAudio. |
+| **Per-app volume mixer** | Per-player volume only | Now Playing has a volume slider for the playing player (Spotify or the browser tab) that leaves the Mac's volume alone. A full mixer for every app is possible on macOS 14.2+ with Core Audio process taps, but needs the System Audio Recording permission and isn't built yet. |
 | **AirPods battery** | Not implemented | AirPods battery level is not available via public APIs on macOS. |
 | **OCR search in clipboard** | Not implemented | Could be added using VisionKit (`VNRecognizeTextRequest`) in a future update. |
 | **Tracking-link cleanup** | Not implemented | Would require a maintained pattern list; add as an opt-in future feature. |

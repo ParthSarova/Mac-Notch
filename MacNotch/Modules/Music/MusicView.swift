@@ -69,20 +69,26 @@ struct MusicView: View {
             .accessibilityHint("Shows the player that is playing this song")
 
             VStack(alignment: .leading, spacing: 0) {
-                if let source = media.appName {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(palette.primary.color)
-                            .frame(width: 6, height: 6)
-                            .shadow(color: palette.primary.color, radius: 3)
-                        Text(source.uppercased())
-                            .font(.notch(size: 10, weight: .bold, design: .rounded))
-                            .tracking(1.2)
-                            .foregroundStyle(palette.primary.color)
-                            .lineLimit(1)
+                HStack(spacing: 8) {
+                    if let source = media.appName {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(palette.primary.color)
+                                .frame(width: 6, height: 6)
+                                .shadow(color: palette.primary.color, radius: 3)
+                            Text(source.uppercased())
+                                .font(.notch(size: 10, weight: .bold, design: .rounded))
+                                .tracking(1.2)
+                                .foregroundStyle(palette.primary.color)
+                                .lineLimit(1)
+                        }
                     }
-                    .padding(.bottom, 5)
+                    Spacer(minLength: 8)
+                    if media.sourceVolume != nil {
+                        SourceVolumeControl(media: media, palette: palette)
+                    }
                 }
+                .padding(.bottom, 5)
 
                 Text(media.trackTitle ?? "")
                     .font(.notch(size: 19, weight: .bold))
@@ -151,6 +157,59 @@ struct MusicView: View {
 
     private var currentDeviceName: String {
         audio.outputDevices.first(where: { $0.id == audio.currentDeviceID })?.name ?? "Output"
+    }
+}
+
+/// Volume of just the playing player (Spotify or the browser tab), separate
+/// from the Mac's volume. The speaker button mutes and restores it.
+private struct SourceVolumeControl: View {
+    @ObservedObject var media: MediaRemoteService
+    let palette: MediaArtworkPalette
+    @State private var restoreLevel: Double = 0.6
+
+    private var playerName: String { media.appName ?? "this player" }
+
+    var body: some View {
+        let level = media.sourceVolume ?? 0
+        HStack(spacing: 6) {
+            Button {
+                if level > 0.001 {
+                    restoreLevel = level
+                    media.setSourceVolume(0)
+                } else {
+                    media.setSourceVolume(max(restoreLevel, 0.1))
+                }
+            } label: {
+                Image(systemName: symbol(for: level))
+                    .font(.notch(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.8)))
+                    .frame(width: 16)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .help(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
+            .accessibilityLabel(level > 0.001 ? "Mute \(playerName)" : "Unmute \(playerName)")
+
+            Slider(
+                value: Binding(get: { media.sourceVolume ?? 0 }, set: { media.setSourceVolume($0) }),
+                in: 0...1
+            )
+            .controlSize(.mini)
+            .tint(palette.primary.color)
+            .frame(width: 78)
+            .accessibilityLabel("\(playerName) volume")
+            .accessibilityValue("\(Int((level * 100).rounded())) percent")
+        }
+        .help("Volume for \(playerName) only; your Mac's volume doesn't change")
+    }
+
+    private func symbol(for level: Double) -> String {
+        switch level {
+        case ..<0.001: return "speaker.slash.fill"
+        case ..<0.34: return "speaker.wave.1.fill"
+        case ..<0.67: return "speaker.wave.2.fill"
+        default: return "speaker.wave.3.fill"
+        }
     }
 }
 

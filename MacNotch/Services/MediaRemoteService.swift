@@ -188,6 +188,8 @@ private struct MediaSnapshot: Decodable {
     let isPlaying: Bool
     let position: Double?
     let duration: Double?
+    /// Player volume, 0...1, when the source reports it.
+    var volume: Double? = nil
     var browserBundleIdentifier: String? = nil
 }
 
@@ -209,7 +211,7 @@ private struct PendingTrackProgress {
 }
 
 private enum BrowserMediaCommand: String {
-    case play, pause, toggle, next, previous, seek
+    case play, pause, toggle, next, previous, seek, volume
 }
 
 /// Read the standard Media Session API and HTML media elements. This covers
@@ -451,10 +453,21 @@ private let browserMediaSnapshotJavaScript = #"""
             }
         } catch (_) {}
     }
+    // Prefer the YouTube / YouTube Music player API so its own slider stays in sync.
+    var volume = null;
+    try {
+        var volumePlayer = document.querySelector('#movie_player');
+        if (volumePlayer && typeof volumePlayer.getVolume === 'function') {
+            var playerMuted = typeof volumePlayer.isMuted === 'function' && volumePlayer.isMuted();
+            volume = playerMuted ? 0 : volumePlayer.getVolume() / 100;
+        } else if (active) {
+            volume = active.muted ? 0 : active.volume;
+        }
+    } catch (_) {}
     var snapshot = {
         url: location.href, site: site, title: title, artist: artist,
         album: album, artwork: artwork, isPlaying: isPlaying,
-        position: position, duration: duration
+        position: position, duration: duration, volume: volume
     };
     return (isPlaying ? 'PLAYING|' : 'PAUSED|') + JSON.stringify(snapshot);
     } catch (error) {
@@ -919,6 +932,10 @@ private func browserCommandJavaScript(
     case .seek:
         let targetPosition = max(0, position ?? 0)
         action = "if(!media || !Number.isFinite(media.duration))return false;media.currentTime=Math.min(\(targetPosition),media.duration);return true;"
+    case .volume:
+        // `position` carries the level (0...1) for this command.
+        let level = String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), min(max(position ?? 1, 0), 1))
+        action = "var level=\(level);var player=document.querySelector('#movie_player');if(player&&typeof player.setVolume==='function'){player.setVolume(Math.round(level*100));if(typeof player.unMute==='function'&&level>0)player.unMute();if(typeof player.mute==='function'&&level===0)player.mute();return true;}if(media){media.volume=level;media.muted=level===0;return true;}return false;"
     }
 
     return """
@@ -1011,6 +1028,7 @@ private func querySpotifyApp() -> MediaSnapshot? {
                 set end of trackData to (player position) as text
                 set end of trackData to (duration of currentTrack) as text
                 set end of trackData to (player state) as text
+                set end of trackData to (sound volume) as text
             end if
         end tell
     end try
@@ -1020,7 +1038,7 @@ private func querySpotifyApp() -> MediaSnapshot? {
     guard let descriptor = runAppleScriptDescriptor(script), descriptor.numberOfItems >= 7 else {
         return nil
     }
-    let values = (1...7).map { descriptor.atIndex($0)?.stringValue ?? "" }
+    let values = (1...max(7, min(descriptor.numberOfItems, 8))).map { descriptor.atIndex($0)?.stringValue ?? "" }
     guard !values[0].isEmpty else { return nil }
     return MediaSnapshot(
         url: nil,
@@ -1031,7 +1049,8 @@ private func querySpotifyApp() -> MediaSnapshot? {
         artwork: values[3].isEmpty ? nil : values[3],
         isPlaying: values[6].lowercased() == "playing",
         position: sanitizedTime(Double(values[4])),
-        duration: sanitizedTime(Double(values[5]).map { $0 / 1_000 }, allowZero: false)
+        duration: sanitizedTime(Double(values[5]).map { $0 / 1_000 }, allowZero: false),
+        volume: values.count > 7 ? Double(values[7]).map { min(max($0 / 100, 0), 1) } : nil
     )
 }
 
@@ -1060,6 +1079,8 @@ final class MediaRemoteService: ObservableObject {
     @Published var appName: String?
     @Published var artworkPalette = MediaArtworkPalette.fallback
     @Published var detectionHint: String?
+    /// Volume of the player that is playing (0...1), or nil when it can't be set.
+    @Published private(set) var sourceVolume: Double?
     @Published var mediaCommandStatus: String?
 
     private var cancellables = Set<AnyCancellable>()
@@ -1088,6 +1109,9 @@ final class MediaRemoteService: ObservableObject {
     private var hasStartedObserving = false
     private var startupRefreshWorkItems: [DispatchWorkItem] = []
     private var refreshPendingAfterCurrentQuery = false
+    private var volumeCommandInFlight = false
+    private var pendingVolume: Double?
+    private var lastVolumeChangeAt = Date.distantPast
 
     private init() {
         // Don't start Apple Events or publish observable state while Swift's static
@@ -1383,6 +1407,7 @@ final class MediaRemoteService: ObservableObject {
         trackGeneration += 1
         pendingTrackProgress = nil
         consecutiveBrowserMisses = 0
+        sourceVolume = nil
         stopPositionTimer()
     }
 
@@ -1400,6 +1425,7 @@ final class MediaRemoteService: ObservableObject {
             isPlaying: rawSnapshot.isPlaying,
             position: sanitizedTime(rawSnapshot.position),
             duration: sanitizedTime(rawSnapshot.duration, allowZero: false),
+            volume: rawSnapshot.volume.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil },
             browserBundleIdentifier: rawSnapshot.browserBundleIdentifier
         )
         let resolvedTitle = snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1475,6 +1501,13 @@ final class MediaRemoteService: ObservableObject {
         }
         if isPlaying != snapshot.isPlaying { isPlaying = snapshot.isPlaying }
         if appName != snapshot.site { appName = snapshot.site }
+        // Don't let a poll taken mid-drag pull the slider back.
+        if Date().timeIntervalSince(lastVolumeChangeAt) > 2.5, pendingVolume == nil, !volumeCommandInFlight {
+            let reported = snapshot.volume
+            if reported == nil || sourceVolume == nil || abs((reported ?? 0) - (sourceVolume ?? 0)) > 0.01 {
+                sourceVolume = reported
+            }
+        }
         if isPlaying {
             positionAtStart = playbackPosition
             positionStart = Date()
@@ -1559,6 +1592,7 @@ final class MediaRemoteService: ObservableObject {
         }
         currentBrowserURL = nil
         currentBrowserBundleIdentifier = nil
+        if sourceVolume != nil { sourceVolume = nil }
         if appName != nil { requestedArtworkURL = nil }
         if appName != nil { appName = nil }
 
@@ -1699,6 +1733,8 @@ final class MediaRemoteService: ObservableObject {
                 seconds
             )
             action = "set player position to \(formattedSeconds)"
+        case .volume:
+            action = "set sound volume to \(Int((min(max(position ?? 1, 0), 1) * 100).rounded()))"
         }
         let script = "tell application \"Spotify\" to \(action)"
         browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
@@ -1845,6 +1881,59 @@ final class MediaRemoteService: ObservableObject {
         }
         postKey(true)
         postKey(false)
+    }
+
+    // MARK: - Volume of the playing source
+
+    /// Sets the playing player's own volume (Spotify, or the browser tab), leaving
+    /// the Mac's volume and other apps alone. Rapid slider moves are coalesced:
+    /// one command is in flight at a time and only the latest level is sent next.
+    func setSourceVolume(_ level: Double) {
+        guard sourceVolume != nil else { return }
+        let clamped = min(max(level, 0), 1)
+        sourceVolume = clamped
+        lastVolumeChangeAt = Date()
+        pendingVolume = clamped
+        sendPendingVolume()
+    }
+
+    private func sendPendingVolume() {
+        guard !volumeCommandInFlight, let level = pendingVolume else { return }
+        pendingVolume = nil
+
+        if let url = currentBrowserURL {
+            let source = currentBrowserBundleIdentifier
+            let targets = browserTargets()
+                .filter { !$0.bundleIdentifier.hasPrefix("com.google.Chrome.app.") }
+                .sorted { ($0.bundleIdentifier == source) && ($1.bundleIdentifier != source) }
+            volumeCommandInFlight = true
+            let javascript = browserCommandJavaScript(.volume, position: level)
+            browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+                for target in targets {
+                    let result = runAppleScript(
+                        browserCommandScript(for: target, matchingURL: url, javascript: javascript),
+                        includeErrorDetails: true
+                    ) ?? ""
+                    if result.hasPrefix("sent|") { break }
+                }
+                DispatchQueue.main.async {
+                    self?.volumeCommandInFlight = false
+                    self?.lastVolumeChangeAt = Date()
+                    self?.sendPendingVolume()
+                }
+            }
+        } else if appName == "Spotify" {
+            let script = "tell application \"Spotify\" to set sound volume to \(Int((level * 100).rounded()))"
+            volumeCommandInFlight = true
+            browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+                _ = runAppleScriptDescriptor(script)
+                DispatchQueue.main.async {
+                    self?.volumeCommandInFlight = false
+                    self?.lastVolumeChangeAt = Date()
+                    self?.sendPendingVolume()
+                }
+            }
+        }
     }
 
     // MARK: - Seek
