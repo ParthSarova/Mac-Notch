@@ -2,7 +2,7 @@
 
 > **A polished, native macOS utility that transforms your notch (or adds a floating pill on non-notch Macs) into a fast, useful Dynamic Island.**
 
-![macOS 13+](https://img.shields.io/badge/macOS-13%2B-brightgreen)
+![macOS 14+](https://img.shields.io/badge/macOS-14%2B-brightgreen)
 ![Swift 5.9](https://img.shields.io/badge/Swift-5.9-orange)
 ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-blue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow)
@@ -32,7 +32,7 @@
 
 | Requirement | Minimum |
 |---|---|
-| macOS | 13.0 Ventura |
+| macOS | 14.0 Sonoma |
 | Xcode | 15.0 |
 | Swift | 5.9 |
 | Mac model | Any — notch detected automatically |
