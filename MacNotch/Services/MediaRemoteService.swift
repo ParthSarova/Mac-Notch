@@ -112,13 +112,24 @@ private let backgroundBrowserAutomationQueue = appleScriptQueue
 /// Compiling the media scripts (which embed a large JavaScript payload) costs far more
 /// than running them, so compiled scripts are reused. Only touched on `appleScriptQueue`.
 private var compiledAppleScripts: [String: NSAppleScript] = [:]
+/// Scripts that failed to compile (for example ones addressed to a Chrome web-app
+/// shim, which has no scripting dictionary). Remembered so they aren't recompiled
+/// on every poll.
+private var uncompilableAppleScripts: Set<String> = []
 private let compiledAppleScriptLimit = 32
 
 private func compiledAppleScript(_ source: String) -> NSAppleScript? {
     if let cached = compiledAppleScripts[source] { return cached }
+    guard !uncompilableAppleScripts.contains(source) else { return nil }
     guard let script = NSAppleScript(source: source) else { return nil }
     var error: NSDictionary?
-    guard script.compileAndReturnError(&error) else { return nil }
+    guard script.compileAndReturnError(&error) else {
+        if uncompilableAppleScripts.count >= compiledAppleScriptLimit {
+            uncompilableAppleScripts.removeAll(keepingCapacity: true)
+        }
+        uncompilableAppleScripts.insert(source)
+        return nil
+    }
     if compiledAppleScripts.count >= compiledAppleScriptLimit {
         compiledAppleScripts.removeAll(keepingCapacity: true)
     }
@@ -752,6 +763,10 @@ private func browserCommandScript(
     """
 }
 
+/// Selects the tab playing `url` and raises its window. Returns "visible" when the
+/// tab is in an ordinary on-screen browser window, "hidden" when it is only in a
+/// window the browser reports as not visible (a hidden browser, or the window of
+/// a web app such as YouTube Music), and "" when no tab matches.
 private func browserFocusScript(for target: BrowserTarget, matchingURL url: String) -> String {
     let targetURL = escapeAppleScriptString(url)
     let selectTabCommand = target.isSafari
@@ -759,34 +774,82 @@ private func browserFocusScript(for target: BrowserTarget, matchingURL url: Stri
         : "set active tab index of browserWindow to tabIndex"
 
     return """
-    set didOpen to false
+    set foundVisible to false
+    set hiddenWindowIndex to 0
+    set hiddenTabIndex to 0
     using terms from application "\(target.terminologyApplication)"
         try
             tell application \(target.applicationTarget)
                 repeat with windowIndex from 1 to count of windows
-                    if didOpen is false then
+                    if foundVisible is false then
                         set browserWindow to window windowIndex
+                        set windowIsVisible to true
+                        try
+                            set windowIsVisible to visible of browserWindow
+                        end try
                         repeat with tabIndex from 1 to count of tabs of browserWindow
-                            if didOpen is false then
+                            if foundVisible is false then
                                 set browserTab to tab tabIndex of browserWindow
+                                set tabMatches to false
                                 try
-                                    if URL of browserTab is "\(targetURL)" then
-                                        \(selectTabCommand)
-                                        set index of browserWindow to 1
-                                        activate
-                                        set didOpen to true
-                                    end if
+                                    set tabMatches to (URL of browserTab is "\(targetURL)")
                                 end try
+                                if tabMatches then
+                                    if windowIsVisible then
+                                        try
+                                            \(selectTabCommand)
+                                        end try
+                                        try
+                                            set index of browserWindow to 1
+                                        end try
+                                        try
+                                            activate
+                                        end try
+                                        set foundVisible to true
+                                    else if hiddenWindowIndex is 0 then
+                                        set hiddenWindowIndex to windowIndex
+                                        set hiddenTabIndex to tabIndex
+                                    end if
+                                end if
                             end if
                         end repeat
                     end if
                 end repeat
+                if foundVisible is false and hiddenWindowIndex is not 0 then
+                    set browserWindow to window hiddenWindowIndex
+                    set tabIndex to hiddenTabIndex
+                    set browserTab to tab hiddenTabIndex of browserWindow
+                    try
+                        \(selectTabCommand)
+                    end try
+                end if
             end tell
         end try
     end using terms from
-    if didOpen then return "opened"
+    if foundVisible then return "visible"
+    if hiddenWindowIndex is not 0 then return "hidden"
     return ""
     """
+}
+
+/// Web-app shims (for example the YouTube Music Chrome app) that show `url`'s site.
+private func runningWebAppBundleIdentifiers(for url: URL) -> [String] {
+    let host = url.host?.lowercased() ?? ""
+    if host == "music.youtube.com" || host.hasSuffix(".music.youtube.com") {
+        return runningYouTubeMusicBundleIdentifiers()
+    }
+    return []
+}
+
+/// Brings an already-running app forward. Launch Services activation works from a
+/// background accessory app, where `NSRunningApplication.activate` can be refused.
+private func bringRunningAppForward(bundleIdentifier: String) -> Bool {
+    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first,
+          let bundleURL = app.bundleURL else { return false }
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in }
+    return true
 }
 
 private func browserCommandJavaScript(
@@ -1807,30 +1870,43 @@ final class MediaRemoteService: ObservableObject {
                 return
             }
 
-            let targets = browserTargets().sorted { lhs, rhs in
-                (lhs.bundleIdentifier == preferredBundleIdentifier) && (rhs.bundleIdentifier != preferredBundleIdentifier)
-            }
+            // Web-app shims can't be scripted (their scripts don't compile), so ask
+            // the real browsers and bring the web app forward when that's where it is.
+            let webApps = runningWebAppBundleIdentifiers(for: mediaURL)
+            let sourceBundleIdentifier = currentBrowserBundleIdentifier
+            let targets = browserTargets()
+                .filter { !$0.bundleIdentifier.hasPrefix("com.google.Chrome.app.") }
+                .sorted { lhs, rhs in
+                    (lhs.bundleIdentifier == sourceBundleIdentifier) && (rhs.bundleIdentifier != sourceBundleIdentifier)
+                }
             browserAutomationQueue.async(qos: .userInitiated, flags: .enforceQoS) {
+                var hiddenMatchBundleIdentifier: String?
                 for target in targets {
-                    if runAppleScript(browserFocusScript(for: target, matchingURL: currentBrowserURL)) == "opened" {
-                        return
+                    let result = runAppleScript(browserFocusScript(for: target, matchingURL: currentBrowserURL))
+                    if result == "visible" { return }
+                    if result == "hidden", hiddenMatchBundleIdentifier == nil {
+                        hiddenMatchBundleIdentifier = target.bundleIdentifier
                     }
                 }
                 DispatchQueue.main.async {
-                    if let bundleIdentifier = preferredBundleIdentifier,
-                       open(mediaURL, inRunningApplicationWithBundleIdentifier: bundleIdentifier) {
+                    // The tab lives in a web app's window (or the browser is hidden):
+                    // show that app rather than opening the link again.
+                    if let webApp = webApps.first, bringRunningAppForward(bundleIdentifier: webApp) { return }
+                    if let browser = hiddenMatchBundleIdentifier, bringRunningAppForward(bundleIdentifier: browser) { return }
+                    // Nothing has it open any more: open the link.
+                    if let preferredBundleIdentifier,
+                       !preferredBundleIdentifier.hasPrefix("com.google.Chrome.app."),
+                       open(mediaURL, inRunningApplicationWithBundleIdentifier: preferredBundleIdentifier) {
                         return
-                    } else {
-                        NSWorkspace.shared.open(mediaURL)
                     }
+                    NSWorkspace.shared.open(mediaURL)
                 }
             }
             return
         }
 
         if appName == "Spotify" {
-            NSRunningApplication.runningApplications(withBundleIdentifier: spotifyBundleIdentifier)
-                .first?.activate(options: [.activateAllWindows])
+            _ = bringRunningAppForward(bundleIdentifier: spotifyBundleIdentifier)
         }
     }
 }
