@@ -49,11 +49,33 @@ struct CollapsedView: View {
 // MARK: - Sub-indicators
 
 /// Click-through visual pill; playback controls remain in the expanded notch.
+/// Shared state between the pill window controller and its view.
+@MainActor
+final class PillPresentation: ObservableObject {
+    static let shared = PillPresentation()
+    /// True while the pill drops down to show the new song's title.
+    @Published var isPeeking = false
+}
+
+enum PillMetrics {
+    /// Width of each "wing" beside the hardware notch.
+    static let wingWidth: CGFloat = 60
+    /// Extra height below the notch row for the glowing progress strip.
+    static let stripHeight: CGFloat = 6
+    /// Extra height while peeking at a new song.
+    static let peekHeight: CGFloat = 50
+    static let rowHeightWithoutNotch: CGFloat = 30
+}
+
+/// The closed notch while something is going on: wings either side of the
+/// hardware notch, a glowing progress strip along the bottom edge, and a brief
+/// drop-down peek when the song changes. Shows a call, else music, else a timer.
 struct NowPlayingActivityView: View {
     @EnvironmentObject private var appState: AppState
     @ObservedObject private var accessibility = AccessibilitySettings.shared
     @StateObject private var media = MediaRemoteService.shared
     @StateObject private var callActivity = CallActivityService.shared
+    @ObservedObject private var pill = PillPresentation.shared
 
     private var progress: CGFloat {
         guard media.trackDuration > 0 else { return 0 }
@@ -61,26 +83,20 @@ struct NowPlayingActivityView: View {
         return value.isFinite ? min(max(CGFloat(value), 0), 1) : 0
     }
 
-    private var callLabel: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "phone.fill")
-                .font(.notch(size: 11, weight: .semibold))
-                .foregroundStyle(.green)
-            Text(callActivity.callAppName ?? "Call")
-                .font(.notch(size: 10, weight: .medium))
-                .foregroundStyle(.white.opacity(notchTextOpacity(0.85)))
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
+    private var timerEnd: Date? {
+        switch appState.currentTimerState {
+        case .countdown(let end), .pomodoro(let end, _): return end
+        default: return nil
         }
     }
 
-    private var callDuration: some View {
-        Text(callActivity.formattedDuration)
-            .font(.notch(size: 10, weight: .medium, design: .monospaced))
-            .monospacedDigit()
-            .foregroundStyle(.white)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
+    private enum Mode { case call, music, timer, idle }
+
+    private var mode: Mode {
+        if callActivity.isCallActive { return .call }
+        if media.trackTitle != nil && media.isPlaying { return .music }
+        if timerEnd != nil { return .timer }
+        return .idle
     }
 
     var body: some View {
@@ -92,51 +108,192 @@ struct NowPlayingActivityView: View {
                 )
                 .frame(width: geometry.size.width, height: geometry.size.height)
             } else {
-                // Same outline as the notch, so the pill reads as the notch widening.
-                NotchShape(shoulderRadius: NotchMetrics.collapsedShoulder, bottomRadius: geometry.size.height / 2)
-                    .fill(Color.black)
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .overlay {
-                        if callActivity.isCallActive {
-                            if appState.hasPhysicalNotch {
-                                // Keep the live duration in the visible area to the right
-                                // of the hardware notch instead of drawing it underneath.
-                                let notchWidth = NotchDetector.notchWidth()
-                                let sideWidth = max(0, (geometry.size.width - notchWidth - 16) / 2)
-                                HStack(spacing: 0) {
-                                    callLabel
-                                        .frame(width: sideWidth, alignment: .leading)
-                                    Color.clear.frame(width: notchWidth)
-                                    callDuration
-                                        .frame(width: sideWidth, alignment: .trailing)
-                                }
-                                .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
-                            } else {
-                                HStack(spacing: 8) {
-                                    callLabel
-                                    Spacer(minLength: 4)
-                                    callDuration
-                                }
-                                .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
-                            }
-                        } else {
-                            HStack(spacing: 8) {
-                                NowPlayingArtworkView(
-                                    artwork: media.artwork,
-                                    progress: progress,
-                                    palette: media.artworkPalette
-                                )
-                                Spacer(minLength: 4)
-                                if media.isPlaying {
-                                    AudioWaveformView(isPlaying: true, palette: media.artworkPalette)
-                                }
-                            }
-                            .padding(.horizontal, 8 + NotchMetrics.collapsedShoulder)
-                        }
-                    }
+                pillBody(size: geometry.size)
             }
         }
         .id(accessibility.revision)
+    }
+
+    private func pillBody(size: CGSize) -> some View {
+        let hasNotch = appState.hasPhysicalNotch
+        let rowHeight = hasNotch ? NotchDetector.notchHeight() : PillMetrics.rowHeightWithoutNotch
+        let peeking = pill.isPeeking && mode == .music
+        let shape = NotchShape(
+            shoulderRadius: NotchMetrics.collapsedShoulder,
+            bottomRadius: peeking ? 22 : min(size.height / 2, 16)
+        )
+        let inset = NotchMetrics.collapsedShoulder + 10
+        let notchGap = hasNotch ? NotchDetector.notchWidth() : 0
+        let wing = max((size.width - inset * 2 - notchGap) / 2, 0)
+
+        return ZStack(alignment: .top) {
+            shape.fill(Color.black)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    leftWing.frame(width: wing, alignment: .leading)
+                    if hasNotch { Color.clear.frame(width: notchGap) } else { Spacer(minLength: 0) }
+                    rightWing.frame(width: wing, alignment: .trailing)
+                }
+                .frame(height: rowHeight)
+
+                if peeking {
+                    peekContent
+                        .padding(.top, 4)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, inset)
+
+            if mode == .music {
+                progressStrip
+                    .frame(height: 2.5)
+                    .padding(.horizontal, NotchMetrics.collapsedShoulder + 20)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .padding(.bottom, 1.5)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .animation(.spring(response: 0.4, dampingFraction: 0.82), value: peeking)
+        .animation(.easeInOut(duration: 0.3), value: mode)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    // MARK: Wings
+
+    @ViewBuilder
+    private var leftWing: some View {
+        switch mode {
+        case .call:
+            Image(systemName: "phone.fill")
+                .font(.notch(size: 12, weight: .bold))
+                .foregroundStyle(NotchTab.system.accent)
+                .shadow(color: NotchTab.system.accent.opacity(0.6), radius: 5)
+        case .music:
+            // While peeking, the larger artwork below takes over.
+            PillArtwork(artwork: media.artwork, palette: media.artworkPalette, size: 22)
+                .opacity(pill.isPeeking ? 0 : 1)
+        case .timer:
+            Image(systemName: "timer")
+                .font(.notch(size: 12, weight: .bold))
+                .foregroundStyle(NotchTab.timers.accent)
+                .shadow(color: NotchTab.timers.accent.opacity(0.6), radius: 5)
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var rightWing: some View {
+        switch mode {
+        case .call:
+            Text(callActivity.formattedDuration)
+                .font(.notch(size: 11, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(NotchTab.system.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        case .music:
+            AudioWaveformView(isPlaying: media.isPlaying, palette: media.artworkPalette)
+        case .timer:
+            if let timerEnd {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(Self.remaining(until: timerEnd, now: context.date))
+                        .font(.notch(size: 11, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(NotchTab.timers.accent)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
+        case .idle:
+            EmptyView()
+        }
+    }
+
+    // MARK: Peek and progress
+
+    private var peekContent: some View {
+        HStack(spacing: 10) {
+            PillArtwork(artwork: media.artwork, palette: media.artworkPalette, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(media.trackTitle ?? "")
+                    .font(.notch(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(media.artistName ?? media.appName ?? "")
+                    .font(.notch(size: 11, weight: .medium))
+                    .foregroundStyle(.white.opacity(notchTextOpacity(0.7)))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 38)
+    }
+
+    private var progressStrip: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.12))
+                Capsule()
+                    .fill(LinearGradient(
+                        colors: [media.artworkPalette.secondary.color, media.artworkPalette.primary.color],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    ))
+                    .frame(width: max(geometry.size.width * progress, 3))
+                    .shadow(color: media.artworkPalette.primary.color.opacity(0.9), radius: 3)
+            }
+        }
+    }
+
+    private var accessibilityText: String {
+        switch mode {
+        case .call: return "\(callActivity.callAppName ?? "Call") call, \(callActivity.formattedDuration)"
+        case .music: return "Playing \(media.trackTitle ?? "")\(media.artistName.map { " by \($0)" } ?? "")"
+        case .timer: return timerEnd.map { "Timer, \(Self.remaining(until: $0, now: Date())) left" } ?? "Timer"
+        case .idle: return "Mac Notch"
+        }
+    }
+
+    private static func remaining(until end: Date, now: Date) -> String {
+        let seconds = max(0, Int(end.timeIntervalSince(now).rounded(.up)))
+        if seconds >= 3600 {
+            return String(format: "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
+        }
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+/// Rounded-square album art with a soft glow in its own colours.
+private struct PillArtwork: View {
+    let artwork: NSImage?
+    let palette: MediaArtworkPalette
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let artwork {
+                Image(nsImage: artwork).resizable().scaledToFill()
+            } else {
+                LinearGradient(
+                    colors: [palette.primary.color, palette.secondary.color],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .overlay {
+                    Image(systemName: "music.note")
+                        .font(.notch(size: size * 0.42, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .shadow(color: palette.primary.color.opacity(0.55), radius: size * 0.25)
     }
 }
 
@@ -293,48 +450,6 @@ struct StartupBrandView: View {
         // The developer intro preview holds the open state so it can be inspected.
         guard !AppState.previewIntro else { return }
         withAnimation(.spring(response: 0.45, dampingFraction: 0.88)) { isRetracting = true }
-    }
-}
-
-private struct NowPlayingArtworkView: View {
-    let artwork: NSImage?
-    let progress: CGFloat
-    let palette: MediaArtworkPalette
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.white.opacity(0.38), lineWidth: 2)
-                .frame(width: 30, height: 30)
-            Circle()
-                .trim(from: 0, to: progress)
-                .stroke(
-                    AngularGradient(
-                        colors: [palette.primary.color, palette.secondary.color],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                )
-                .frame(width: 30, height: 30)
-                .rotationEffect(.degrees(-90))
-            Group {
-                if let artwork {
-                    Image(nsImage: artwork).resizable().scaledToFill()
-                } else {
-                    Image(systemName: "music.note")
-                        .font(.notch(size: 10, weight: .semibold))
-                        .foregroundStyle(.white.opacity(notchTextOpacity(0.9)))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.white.opacity(0.12))
-                }
-            }
-            .frame(width: 24, height: 24)
-            .clipShape(Circle())
-        }
-        // No implicit animation: progress moves once a second, and animating each
-        // tick kept SwiftUI rendering frames for a quarter of every second.
-        .frame(width: 34, height: 34)
-        .accessibilityLabel("Track artwork and playback progress")
     }
 }
 

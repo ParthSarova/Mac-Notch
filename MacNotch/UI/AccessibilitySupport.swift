@@ -73,6 +73,11 @@ final class AccessibilitySettings: ObservableObject {
         }
     }
 
+    /// macOS Reduce Motion: skip decorative movement such as the song peek.
+    var reduceMotionPreferred: Bool {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
     var effectiveIncreaseContrast: Bool {
         increaseContrast || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     }

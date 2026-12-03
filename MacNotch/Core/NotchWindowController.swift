@@ -313,6 +313,8 @@ final class NotchWindow: NSPanel {
 /// Passive visual layer for compact now playing. It passes mouse events to the app below.
 final class NowPlayingOverlayWindowController: NSWindowController {
     private var stateCancellable: AnyCancellable?
+    private var peekCancellable: AnyCancellable?
+    private var peekGeneration = 0
     private var showingIntro = false
     private var visibilityGeneration = 0
     private var geometrySyncWorkItem: DispatchWorkItem?
@@ -342,28 +344,54 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         let activityView = NowPlayingActivityView().environmentObject(AppState.shared)
         panel.contentView = WindowContentHost.container(for: activityView, size: frame.size)
 
+        let timerActive = AppState.shared.$currentTimerState
+            .map { state -> Bool in
+                switch state {
+                case .countdown, .pomodoro: return true
+                default: return false
+                }
+            }
         stateCancellable = Publishers.CombineLatest4(
             MediaRemoteService.shared.$trackTitle,
             MediaRemoteService.shared.$isPlaying,
             AppState.shared.$isExpanded,
             AppState.shared.$isShowingStartupIntro
         )
-        .combineLatest(CallActivityService.shared.$isCallActive)
+        .combineLatest(CallActivityService.shared.$isCallActive, timerActive)
         .removeDuplicates {
             $0.0.0 == $1.0.0 && $0.0.1 == $1.0.1 && $0.0.2 == $1.0.2 &&
-                $0.0.3 == $1.0.3 && $0.1 == $1.1
+                $0.0.3 == $1.0.3 && $0.1 == $1.1 && $0.2 == $1.2
         }
-        .sink { [weak self] activityState, isCallActive in
+        .sink { [weak self] activityState, isCallActive, isTimerActive in
             guard let self else { return }
             let (trackTitle, isPlaying, isExpanded, isShowingIntro) = activityState
+            let musicPlaying = trackTitle != nil && isPlaying
             if isShowingIntro {
                 self.showIntro()
-            } else if (isCallActive || (trackTitle != nil && isPlaying)) && !isExpanded {
+            } else if (isCallActive || musicPlaying || isTimerActive) && !isExpanded {
+                let wasHidden = self.window?.isVisible != true || (self.window?.alphaValue ?? 0) < 0.99
                 self.showActivity()
+                // Music just started while the notch is closed: introduce the song.
+                if wasHidden && musicPlaying && !isCallActive { self.peek() }
             } else {
+                self.endPeek(animated: false)
                 self.hideActivity()
             }
         }
+
+        // A new song while the notch is closed drops the pill down to show it.
+        peekCancellable = MediaRemoteService.shared.$trackGeneration
+            .dropFirst()
+            .removeDuplicates()
+            .debounce(for: .milliseconds(350), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                let media = MediaRemoteService.shared
+                guard let self, media.trackTitle != nil, media.isPlaying,
+                      !AppState.shared.isExpanded, !AppState.shared.isShowingStartupIntro,
+                      !CallActivityService.shared.isCallActive,
+                      self.window?.isVisible == true else { return }
+                self.peek()
+            }
 
         NotificationCenter.default.addObserver(
             self,
@@ -380,10 +408,44 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         NotificationCenter.default.removeObserver(self)
     }
 
+    private func peek() {
+        guard let panel = window, !AccessibilitySettings.shared.reduceMotionPreferred else { return }
+        peekGeneration += 1
+        let generation = peekGeneration
+        PillPresentation.shared.isPeeking = true
+        let frame = Self.activityFrame(screen: NotchDetector.targetScreen(), peeking: true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.32
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
+            panel.animator().setFrame(frame, display: true)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) { [weak self] in
+            guard let self, self.peekGeneration == generation else { return }
+            self.endPeek(animated: true)
+        }
+    }
+
+    private func endPeek(animated: Bool) {
+        guard PillPresentation.shared.isPeeking else { return }
+        peekGeneration += 1
+        PillPresentation.shared.isPeeking = false
+        guard let panel = window, !showingIntro else { return }
+        let frame = Self.activityFrame(screen: NotchDetector.targetScreen())
+        if animated {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.3
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+        }
+    }
+
     private func showActivity() {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
-        let frame = Self.activityFrame(screen: screen)
+        let frame = Self.activityFrame(screen: screen, peeking: PillPresentation.shared.isPeeking)
         let shouldAnimate = !panel.isVisible || showingIntro || panel.alphaValue < 0.99
         visibilityGeneration += 1
         showingIntro = false
@@ -466,11 +528,17 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         }
     }
 
-    private static func activityFrame(screen: NSScreen) -> NSRect {
+    private static func activityFrame(screen: NSScreen, peeking: Bool = false) -> NSRect {
         let hasNotch = NotchDetector.hasPhysicalNotch(on: screen)
         let notchWidth = NotchDetector.notchWidth(on: screen)
-        let width = hasNotch ? notchWidth + 100 : 280
-        let height: CGFloat = 34
+        let shoulders = NotchMetrics.collapsedShoulder * 2
+        let rowHeight = hasNotch ? NotchDetector.notchHeight(on: screen) : PillMetrics.rowHeightWithoutNotch
+        var width = hasNotch ? notchWidth + PillMetrics.wingWidth * 2 + shoulders : 280
+        var height = rowHeight + PillMetrics.stripHeight
+        if peeking {
+            width = max(width, 360)
+            height += PillMetrics.peekHeight
+        }
         let x = NotchDetector.centerX(on: screen) - width / 2
         let y = screen.frame.maxY - height - (NotchDetector.hasPhysicalNotch(on: screen) ? 0 : 4)
         return NSRect(x: round(x), y: round(y), width: width, height: height)
