@@ -38,6 +38,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notchWindowController?.showWindow(nil)
         notchWindowController?.window?.orderFrontRegardless()
         nowPlayingOverlayController = NowPlayingOverlayWindowController()
+        if let previewHUD = UserDefaults.standard.string(forKey: "MNPreviewHUD") {
+            // Developer option: `--args -MNPreviewHUD volume|charging` replays that
+            // overlay with sample values, for screenshots while designing.
+            var step = 0
+            Timer.scheduledTimer(withTimeInterval: previewHUD == "charging" ? 4.5 : 0.9, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    step += 1
+                    if previewHUD == "charging" {
+                        HUDService.shared.showChargingHUD(batteryPercent: 46, isCharging: true, minutesToFull: 84)
+                    } else {
+                        let levels: [Float] = [0.5, 0.5625, 0.625, 0.6875, 0.625, 0.5625, 0]
+                        HUDService.shared.showVolumeHUD(level: levels[step % levels.count])
+                    }
+                }
+            }
+        }
         if AppState.previewIntro {
             // Developer option: replay the intro every few seconds for screenshots.
             Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { _ in

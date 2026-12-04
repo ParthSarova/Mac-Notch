@@ -127,6 +127,7 @@ final class SystemStatsService: ObservableObject {
         var nextBatteryPercent: Int?
         var nextIsCharging = false
         var nextIsConnectedToPower = false
+        var minutesToFull: Int?
         for source in sources {
             if let info = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue() as? [String: Any] {
                 if let pct = info[kIOPSCurrentCapacityKey] as? Int {
@@ -134,6 +135,7 @@ final class SystemStatsService: ObservableObject {
                 }
                 nextIsCharging = (info[kIOPSIsChargingKey] as? Bool) ?? false
                 nextIsConnectedToPower = (info[kIOPSPowerSourceStateKey] as? String) == kIOPSACPowerValue
+                minutesToFull = info[kIOPSTimeToFullChargeKey] as? Int
             }
         }
 
@@ -147,7 +149,8 @@ final class SystemStatsService: ObservableObject {
         if justConnectedToPower || justStartedCharging {
             HUDService.shared.showChargingHUD(
                 batteryPercent: nextBatteryPercent ?? 100,
-                isCharging: nextIsCharging
+                isCharging: nextIsCharging,
+                minutesToFull: minutesToFull
             )
         }
     }
