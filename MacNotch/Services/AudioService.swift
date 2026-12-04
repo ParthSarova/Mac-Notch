@@ -4,6 +4,7 @@
 
 import Foundation
 import CoreAudio
+import AudioToolbox
 import Combine
 
 enum InterceptedVolumeKey {
@@ -29,6 +30,7 @@ final class AudioService: ObservableObject {
 
     private var observedVolumeDeviceID: AudioDeviceID = kAudioObjectUnknown
     private var volumeListenerBlock: AudioObjectPropertyListenerBlock?
+    private var observedVolumeAddresses: [AudioObjectPropertyAddress] = []
 
     // MARK: - Devices
     func fetchDevices() {
@@ -100,16 +102,63 @@ final class AudioService: ObservableObject {
     }
 
     // MARK: - System Volume
-    func fetchSystemVolume() {
-        guard currentDeviceID != kAudioObjectUnknown else { return }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyVolumeScalar,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var vol: Float32 = 0
+
+    /// Where a device exposes its output volume. Many Bluetooth headphones have no
+    /// single "main" volume control, only left/right channels, so try in order:
+    /// macOS's virtual main volume (what the volume keys and Control Center use),
+    /// the main channel, then the individual channels.
+    private enum VolumeControl {
+        case address(AudioObjectPropertyAddress)
+        case channels([AudioObjectPropertyAddress])
+    }
+
+    private static func outputAddress(_ selector: AudioObjectPropertySelector, element: UInt32) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioDevicePropertyScopeOutput, mElement: element)
+    }
+
+    private static func hasSettable(_ device: AudioDeviceID, _ address: AudioObjectPropertyAddress) -> Bool {
+        var address = address
+        guard AudioObjectHasProperty(device, &address) else { return false }
+        var settable: DarwinBoolean = false
+        return AudioObjectIsPropertySettable(device, &address, &settable) == noErr && settable.boolValue
+    }
+
+    private static func volumeControl(for device: AudioDeviceID) -> VolumeControl? {
+        let virtualMain = outputAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, element: kAudioObjectPropertyElementMain)
+        if hasSettable(device, virtualMain) { return .address(virtualMain) }
+        let main = outputAddress(kAudioDevicePropertyVolumeScalar, element: kAudioObjectPropertyElementMain)
+        if hasSettable(device, main) { return .address(main) }
+        let channels = [1, 2].map { outputAddress(kAudioDevicePropertyVolumeScalar, element: UInt32($0)) }
+            .filter { hasSettable(device, $0) }
+        return channels.isEmpty ? nil : .channels(channels)
+    }
+
+    private static func read(_ device: AudioDeviceID, _ address: AudioObjectPropertyAddress) -> Float32? {
+        var address = address
+        var value: Float32 = 0
         var size = UInt32(MemoryLayout<Float32>.size)
-        AudioObjectGetPropertyData(currentDeviceID, &address, 0, nil, &size, &vol)
+        return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr ? value : nil
+    }
+
+    private static func write(_ device: AudioDeviceID, _ address: AudioObjectPropertyAddress, _ value: Float32) -> Bool {
+        var address = address
+        var value = value
+        return AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<Float32>.size), &value) == noErr
+    }
+
+    func fetchSystemVolume() {
+        guard currentDeviceID != kAudioObjectUnknown,
+              let control = Self.volumeControl(for: currentDeviceID) else { return }
+        let vol: Float32
+        switch control {
+        case .address(let address):
+            guard let value = Self.read(currentDeviceID, address) else { return }
+            vol = value
+        case .channels(let addresses):
+            let values = addresses.compactMap { Self.read(currentDeviceID, $0) }
+            guard !values.isEmpty else { return }
+            vol = values.reduce(0, +) / Float32(values.count)
+        }
         systemVolume = vol
         if vol > 0.001 {
             lastNonZeroVolume = vol
@@ -118,20 +167,20 @@ final class AudioService: ObservableObject {
 
     @discardableResult
     func setSystemVolume(_ volume: Float) -> Bool {
-        guard currentDeviceID != kAudioObjectUnknown else { return false }
+        guard currentDeviceID != kAudioObjectUnknown,
+              let control = Self.volumeControl(for: currentDeviceID) else { return false }
         if systemVolume > 0.001 {
             lastNonZeroVolume = systemVolume
         }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyVolumeScalar,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
         let vol = min(max(volume, 0), 1)
-        var requestedVolume = vol
-        let status = AudioObjectSetPropertyData(currentDeviceID, &address, 0, nil,
-                                                UInt32(MemoryLayout<Float32>.size), &requestedVolume)
-        guard status == noErr else { return false }
+        let succeeded: Bool
+        switch control {
+        case .address(let address):
+            succeeded = Self.write(currentDeviceID, address, vol)
+        case .channels(let addresses):
+            succeeded = addresses.map { Self.write(currentDeviceID, $0, vol) }.contains(true)
+        }
+        guard succeeded else { return false }
         systemVolume = vol
         if vol > 0.001 {
             lastNonZeroVolume = vol
@@ -165,14 +214,19 @@ final class AudioService: ObservableObject {
               observedVolumeDeviceID != currentDeviceID else { return }
         removeOutputVolumeObserver()
 
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyVolumeScalar,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(currentDeviceID, &address) else { return }
-
+        // Listen wherever this device reports volume (see `volumeControl`).
         let deviceID = currentDeviceID
+        let candidates = [
+            Self.outputAddress(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, element: kAudioObjectPropertyElementMain),
+            Self.outputAddress(kAudioDevicePropertyVolumeScalar, element: kAudioObjectPropertyElementMain),
+            Self.outputAddress(kAudioDevicePropertyVolumeScalar, element: 1),
+            Self.outputAddress(kAudioDevicePropertyVolumeScalar, element: 2)
+        ].filter { address in
+            var address = address
+            return AudioObjectHasProperty(deviceID, &address)
+        }
+        guard !candidates.isEmpty else { return }
+
         let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -189,26 +243,27 @@ final class AudioService: ObservableObject {
                 )
             }
         }
-        let status = AudioObjectAddPropertyListenerBlock(deviceID, &address, .main, listener)
-        guard status == noErr else { return }
+        var registered: [AudioObjectPropertyAddress] = []
+        for address in candidates {
+            var address = address
+            if AudioObjectAddPropertyListenerBlock(deviceID, &address, .main, listener) == noErr {
+                registered.append(address)
+            }
+        }
+        guard !registered.isEmpty else { return }
         observedVolumeDeviceID = deviceID
         volumeListenerBlock = listener
+        observedVolumeAddresses = registered
     }
 
     private func removeOutputVolumeObserver() {
         guard observedVolumeDeviceID != kAudioObjectUnknown,
               let volumeListenerBlock else { return }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyVolumeScalar,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListenerBlock(
-            observedVolumeDeviceID,
-            &address,
-            .main,
-            volumeListenerBlock
-        )
+        for address in observedVolumeAddresses {
+            var address = address
+            AudioObjectRemovePropertyListenerBlock(observedVolumeDeviceID, &address, .main, volumeListenerBlock)
+        }
+        observedVolumeAddresses = []
         self.volumeListenerBlock = nil
         observedVolumeDeviceID = kAudioObjectUnknown
     }
