@@ -58,11 +58,19 @@ final class PillPresentation: ObservableObject {
     /// Full screen on a notched Mac: only the wings beside the notch show, inside
     /// the black strip apps don't draw into, so nothing covers the content.
     @Published var isSlim = false
+    /// Widths of the wings left and right of the notch, sized to the free
+    /// menu-bar space so menus and status icons stay uncovered.
+    @Published var leftWing: CGFloat = PillMetrics.wingWidth
+    @Published var rightWing: CGFloat = PillMetrics.wingWidth
 }
 
 enum PillMetrics {
-    /// Width of each "wing" beside the hardware notch.
-    static let wingWidth: CGFloat = 60
+    /// Preferred width of each "wing" beside the hardware notch; it shrinks
+    /// toward `minimumWingWidth` when menus or status icons are close.
+    static let wingWidth: CGFloat = 36
+    static let minimumWingWidth: CGFloat = 28
+    /// Space kept between a wing and the nearest menu or icon.
+    static let wingClearance: CGFloat = 4
     /// Extra height below the notch row (none: progress is drawn around the thumbnail).
     static let stripHeight: CGFloat = 0
     /// Extra height while peeking at a new song.
@@ -125,18 +133,20 @@ struct NowPlayingActivityView: View {
             shoulderRadius: NotchMetrics.collapsedShoulder,
             bottomRadius: peeking ? 22 : min(size.height / 2, pill.isSlim ? 10 : 16)
         )
-        let inset = NotchMetrics.collapsedShoulder + 10
+        let inset = NotchMetrics.collapsedShoulder + 4
         let notchGap = hasNotch ? NotchDetector.notchWidth() : 0
-        let wing = max((size.width - inset * 2 - notchGap) / 2, 0)
+        let symmetricWing = max((size.width - inset * 2 - notchGap) / 2, 0)
+        let leftWingWidth = hasNotch ? max(pill.leftWing - 4, 0) : symmetricWing
+        let rightWingWidth = hasNotch ? max(pill.rightWing - 4, 0) : symmetricWing
 
         return ZStack(alignment: .top) {
             shape.fill(Color.black)
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    leftWing.frame(width: wing, alignment: .leading)
+                    leftWing.frame(width: leftWingWidth, alignment: .leading)
                     if hasNotch { Color.clear.frame(width: notchGap) } else { Spacer(minLength: 0) }
-                    rightWing.frame(width: wing, alignment: .trailing)
+                    rightWing.frame(width: rightWingWidth, alignment: .trailing)
                 }
                 .frame(height: rowHeight)
 

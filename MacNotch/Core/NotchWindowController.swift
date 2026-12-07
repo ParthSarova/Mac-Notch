@@ -385,6 +385,21 @@ final class NowPlayingOverlayWindowController: NSWindowController {
             }
         }
 
+        // The front app's menus change with the active app; re-fit the wings.
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let panel = self.window, panel.isVisible, !self.showingIntro else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.window?.isVisible == true, !self.showingIntro else { return }
+                    self.fitWingsToMenuBar(screen: NotchDetector.targetScreen())
+                }
+            }
+        }
+
         // A new song while the notch is closed drops the pill down to show it.
         peekCancellable = MediaRemoteService.shared.$trackGeneration
             .dropFirst()
@@ -450,9 +465,42 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         }
     }
 
+    /// Re-measures the free menu-bar space beside the notch and sizes the wings.
+    /// Measuring talks to other apps over Accessibility, so it runs off the main
+    /// thread; the pill is resized when the answer arrives.
+    private func fitWingsToMenuBar(screen: NSScreen) {
+        guard NotchDetector.hasPhysicalNotch(on: screen) else { return }
+        let geometry = MenuBarSpace.NotchGeometry(screen: screen, ownStatusItems: MenuBarSpace.ownStatusItemFrames())
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let space = MenuBarSpace.freeSpace(around: geometry)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let fit: (CGFloat) -> CGFloat = { gap in
+                    min(PillMetrics.wingWidth,
+                        max(PillMetrics.minimumWingWidth, gap - PillMetrics.wingClearance - NotchMetrics.collapsedShoulder))
+                }
+                let pill = PillPresentation.shared
+                let left = fit(space.left), right = fit(space.right)
+                guard pill.leftWing != left || pill.rightWing != right else { return }
+                pill.leftWing = left
+                pill.rightWing = right
+                guard let panel = self.window, panel.isVisible, !self.showingIntro else { return }
+                panel.setFrame(
+                    Self.activityFrame(
+                        screen: NotchDetector.targetScreen(),
+                        peeking: pill.isPeeking,
+                        slim: pill.isSlim
+                    ),
+                    display: true
+                )
+            }
+        }
+    }
+
     private func showActivity() {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
+        fitWingsToMenuBar(screen: screen)
         let frame = Self.activityFrame(
             screen: screen,
             peeking: PillPresentation.shared.isPeeking,
@@ -548,17 +596,24 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     private static func activityFrame(screen: NSScreen, peeking: Bool = false, slim: Bool = false) -> NSRect {
         let hasNotch = NotchDetector.hasPhysicalNotch(on: screen)
         let notchWidth = NotchDetector.notchWidth(on: screen)
-        let shoulders = NotchMetrics.collapsedShoulder * 2
+        let shoulder = NotchMetrics.collapsedShoulder
         let rowHeight = hasNotch ? NotchDetector.notchHeight(on: screen) : PillMetrics.rowHeightWithoutNotch
-        var width = hasNotch ? notchWidth + PillMetrics.wingWidth * 2 + shoulders : 280
         // Slim (full screen): no strip below the notch row, so nothing reaches the content.
         var height = slim ? rowHeight : rowHeight + PillMetrics.stripHeight
-        if peeking && !slim {
-            width = max(width, 360)
-            height += PillMetrics.peekHeight
+        // The peek keeps the pill's width so it never covers more of the menu bar.
+        if peeking && !slim { height += PillMetrics.peekHeight }
+        let y = screen.frame.maxY - height - (hasNotch ? 0 : 4)
+
+        if hasNotch {
+            // Wings sized to the free menu-bar space on each side.
+            let pill = PillPresentation.shared
+            let notchMinX = NotchDetector.centerX(on: screen) - notchWidth / 2
+            let x = notchMinX - shoulder - pill.leftWing
+            let width = pill.leftWing + notchWidth + pill.rightWing + shoulder * 2
+            return NSRect(x: round(x), y: round(y), width: round(width), height: height)
         }
+        let width: CGFloat = 280
         let x = NotchDetector.centerX(on: screen) - width / 2
-        let y = screen.frame.maxY - height - (NotchDetector.hasPhysicalNotch(on: screen) ? 0 : 4)
         return NSRect(x: round(x), y: round(y), width: width, height: height)
     }
 
@@ -757,5 +812,92 @@ final class FullScreenMonitor: ObservableObject {
             }
         }
         return !menuBarOnScreen && hasFullWidthWindow
+    }
+}
+
+/// Free menu-bar width either side of the notch, up to the nearest app menu
+/// (left) or status icon (right).
+enum MenuBarSpace {
+    /// Captured on the main thread; safe to hand to a background queue.
+    struct NotchGeometry {
+        let notchMinX: CGFloat
+        let notchMaxX: CGFloat
+        let ownStatusItems: [CGRect]
+
+        init(screen: NSScreen, ownStatusItems: [CGRect]) {
+            let width = NotchDetector.notchWidth(on: screen)
+            notchMinX = NotchDetector.centerX(on: screen) - width / 2
+            notchMaxX = notchMinX + width
+            self.ownStatusItems = ownStatusItems
+        }
+    }
+
+    /// Mac Notch's own menu-bar icon (its window lives in this process).
+    @MainActor
+    static func ownStatusItemFrames() -> [CGRect] {
+        NSApp.windows
+            .filter { String(describing: type(of: $0)).contains("StatusBar") }
+            .map { CGRect(x: $0.frame.minX, y: 0, width: $0.frame.width, height: $0.frame.height) }
+    }
+
+    static func freeSpace(around geometry: NotchGeometry) -> (left: CGFloat, right: CGFloat) {
+        let unlimited: CGFloat = 1_000
+        var left = unlimited
+        var right = unlimited
+
+        func consider(_ frame: CGRect) {
+            guard frame.width > 0, frame.minY < 40 else { return }
+            if frame.minX >= geometry.notchMaxX - 1 {
+                right = min(right, frame.minX - geometry.notchMaxX)
+            } else if frame.maxX <= geometry.notchMinX + 1 {
+                left = min(left, geometry.notchMinX - frame.maxX)
+            }
+        }
+
+        geometry.ownStatusItems.forEach(consider)
+
+        // Other apps' icons and the front app's menus, through Accessibility.
+        if AXIsProcessTrusted() {
+            for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
+                let element = AXUIElementCreateApplication(app.processIdentifier)
+                AXUIElementSetMessagingTimeout(element, 0.15)
+                var extras: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, "AXExtrasMenuBar" as CFString, &extras) == .success,
+                   let extras {
+                    // swiftlint:disable:next force_cast
+                    itemFrames(of: extras as! AXUIElement).forEach(consider)
+                }
+                if app.isActive {
+                    var menuBar: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBar) == .success,
+                       let menuBar {
+                        // swiftlint:disable:next force_cast
+                        itemFrames(of: menuBar as! AXUIElement).forEach(consider)
+                    }
+                }
+            }
+        }
+        return (left, right)
+    }
+
+    /// Frames (top-left global coordinates) of a menu bar's items.
+    private static func itemFrames(of bar: AXUIElement) -> [CGRect] {
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &children) == .success,
+              let items = children as? [AXUIElement] else { return [] }
+        return items.compactMap { item in
+            var positionValue: CFTypeRef?
+            var sizeValue: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(item, kAXPositionAttribute as CFString, &positionValue) == .success,
+                  AXUIElementCopyAttributeValue(item, kAXSizeAttribute as CFString, &sizeValue) == .success,
+                  let positionValue, let sizeValue else { return nil }
+            var position = CGPoint.zero
+            var size = CGSize.zero
+            // swiftlint:disable:next force_cast
+            AXValueGetValue(positionValue as! AXValue, .cgPoint, &position)
+            // swiftlint:disable:next force_cast
+            AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
+            return CGRect(origin: position, size: size)
+        }
     }
 }
