@@ -470,7 +470,7 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     /// thread; the pill is resized when the answer arrives.
     private func fitWingsToMenuBar(screen: NSScreen) {
         guard NotchDetector.hasPhysicalNotch(on: screen) else { return }
-        let geometry = MenuBarSpace.NotchGeometry(screen: screen, ownStatusItems: MenuBarSpace.ownStatusItemFrames())
+        let geometry = MenuBarSpace.NotchGeometry(screen: screen)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let space = MenuBarSpace.freeSpace(around: geometry)
             DispatchQueue.main.async {
@@ -480,7 +480,8 @@ final class NowPlayingOverlayWindowController: NSWindowController {
                         max(PillMetrics.minimumWingWidth, gap - PillMetrics.wingClearance - NotchMetrics.collapsedShoulder))
                 }
                 let pill = PillPresentation.shared
-                let left = fit(space.left), right = fit(space.right)
+                // Right side: the spacer status item moves icons aside, so keep it full.
+                let left = fit(space.left), right = PillMetrics.wingWidth
                 guard pill.leftWing != left || pill.rightWing != right else { return }
                 pill.leftWing = left
                 pill.rightWing = right
@@ -500,6 +501,11 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     private func showActivity() {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
+        if NotchDetector.hasPhysicalNotch(on: screen) {
+            MenuBarSpacer.shared.reserve(
+                width: PillMetrics.wingWidth + NotchMetrics.collapsedShoulder + PillMetrics.wingClearance
+            )
+        }
         fitWingsToMenuBar(screen: screen)
         let frame = Self.activityFrame(
             screen: screen,
@@ -571,6 +577,7 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     }
 
     private func hideActivity() {
+        MenuBarSpacer.shared.release()
         showingIntro = false
         guard let panel = window, panel.isVisible else { return }
         visibilityGeneration += 1
@@ -822,22 +829,12 @@ enum MenuBarSpace {
     struct NotchGeometry {
         let notchMinX: CGFloat
         let notchMaxX: CGFloat
-        let ownStatusItems: [CGRect]
 
-        init(screen: NSScreen, ownStatusItems: [CGRect]) {
+        init(screen: NSScreen) {
             let width = NotchDetector.notchWidth(on: screen)
             notchMinX = NotchDetector.centerX(on: screen) - width / 2
             notchMaxX = notchMinX + width
-            self.ownStatusItems = ownStatusItems
         }
-    }
-
-    /// Mac Notch's own menu-bar icon (its window lives in this process).
-    @MainActor
-    static func ownStatusItemFrames() -> [CGRect] {
-        NSApp.windows
-            .filter { String(describing: type(of: $0)).contains("StatusBar") }
-            .map { CGRect(x: $0.frame.minX, y: 0, width: $0.frame.width, height: $0.frame.height) }
     }
 
     static func freeSpace(around geometry: NotchGeometry) -> (left: CGFloat, right: CGFloat) {
@@ -854,27 +851,16 @@ enum MenuBarSpace {
             }
         }
 
-        geometry.ownStatusItems.forEach(consider)
-
-        // Other apps' icons and the front app's menus, through Accessibility.
-        if AXIsProcessTrusted() {
-            for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
-                let element = AXUIElementCreateApplication(app.processIdentifier)
-                AXUIElementSetMessagingTimeout(element, 0.15)
-                var extras: CFTypeRef?
-                if AXUIElementCopyAttributeValue(element, "AXExtrasMenuBar" as CFString, &extras) == .success,
-                   let extras {
-                    // swiftlint:disable:next force_cast
-                    itemFrames(of: extras as! AXUIElement).forEach(consider)
-                }
-                if app.isActive {
-                    var menuBar: CFTypeRef?
-                    if AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBar) == .success,
-                       let menuBar {
-                        // swiftlint:disable:next force_cast
-                        itemFrames(of: menuBar as! AXUIElement).forEach(consider)
-                    }
-                }
+        // Only the front app's menus matter (status icons are moved by the
+        // spacer). Read through Accessibility when it's allowed.
+        if AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication {
+            let element = AXUIElementCreateApplication(app.processIdentifier)
+            AXUIElementSetMessagingTimeout(element, 0.2)
+            var menuBar: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBar) == .success,
+               let menuBar {
+                // swiftlint:disable:next force_cast
+                itemFrames(of: menuBar as! AXUIElement).forEach(consider)
             }
         }
         return (left, right)
@@ -899,5 +885,42 @@ enum MenuBarSpace {
             AXValueGetValue(sizeValue as! AXValue, .cgSize, &size)
             return CGRect(origin: position, size: size)
         }
+    }
+}
+
+/// An invisible status item that sits next to the notch while the pill is
+/// showing, as wide as the pill's right wing. When the menu bar has room,
+/// macOS lays status items out side by side, so the other icons move over
+/// instead of being covered; removing it lets them slide back. (With a full
+/// menu bar macOS hides the overflow behind the notch, so nothing can move.)
+@MainActor
+final class MenuBarSpacer {
+    static let shared = MenuBarSpacer()
+    private var item: NSStatusItem?
+
+    func reserve(width: CGFloat) {
+        if let item {
+            if abs(item.length - width) > 0.5 { item.length = width }
+            return
+        }
+        let item = NSStatusBar.system.statusItem(withLength: width)
+        if let button = item.button {
+            button.image = nil
+            button.title = ""
+            button.isEnabled = false
+            button.setAccessibilityElement(false)
+        }
+        self.item = item
+        // Mac Notch's own icon usually sits right beside the notch; with a full
+        // menu bar there is no room to move it, so step it aside while the pill
+        // covers that spot. Its menu is also in the notch panel's Settings tab.
+        AppDelegate.current?.setStatusItemVisible(false)
+    }
+
+    func release() {
+        AppDelegate.current?.setStatusItemVisible(true)
+        guard let item else { return }
+        NSStatusBar.system.removeStatusItem(item)
+        self.item = nil
     }
 }

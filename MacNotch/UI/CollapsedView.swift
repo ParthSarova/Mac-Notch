@@ -65,10 +65,11 @@ final class PillPresentation: ObservableObject {
 }
 
 enum PillMetrics {
-    /// Preferred width of each "wing" beside the hardware notch; it shrinks
-    /// toward `minimumWingWidth` when menus or status icons are close.
-    static let wingWidth: CGFloat = 36
-    static let minimumWingWidth: CGFloat = 28
+    /// Width of each "wing" beside the hardware notch. Status icons on the right
+    /// are moved aside with a spacer item; the left wing only shortens if the
+    /// front app's menus reach toward the notch (menus can't be moved).
+    static let wingWidth: CGFloat = 60
+    static let minimumWingWidth: CGFloat = 36
     /// Space kept between a wing and the nearest menu or icon.
     static let wingClearance: CGFloat = 4
     /// Extra height below the notch row (none: progress is drawn around the thumbnail).
