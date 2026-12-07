@@ -480,11 +480,9 @@ final class NowPlayingOverlayWindowController: NSWindowController {
                         max(PillMetrics.minimumWingWidth, gap - PillMetrics.wingClearance - NotchMetrics.collapsedShoulder))
                 }
                 let pill = PillPresentation.shared
-                // Right side: the spacer status item moves icons aside, so keep it full.
-                let left = fit(space.left), right = PillMetrics.wingWidth
-                guard pill.leftWing != left || pill.rightWing != right else { return }
+                let left = fit(space.left)
+                guard pill.leftWing != left else { return }
                 pill.leftWing = left
-                pill.rightWing = right
                 guard let panel = self.window, panel.isVisible, !self.showingIntro else { return }
                 panel.setFrame(
                     Self.activityFrame(
@@ -501,11 +499,6 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     private func showActivity() {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
-        if NotchDetector.hasPhysicalNotch(on: screen) {
-            MenuBarSpacer.shared.reserve(
-                width: PillMetrics.wingWidth + NotchMetrics.collapsedShoulder + PillMetrics.wingClearance
-            )
-        }
         fitWingsToMenuBar(screen: screen)
         let frame = Self.activityFrame(
             screen: screen,
@@ -577,7 +570,6 @@ final class NowPlayingOverlayWindowController: NSWindowController {
     }
 
     private func hideActivity() {
-        MenuBarSpacer.shared.release()
         showingIntro = false
         guard let panel = window, panel.isVisible else { return }
         visibilityGeneration += 1
@@ -612,11 +604,12 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         let y = screen.frame.maxY - height - (hasNotch ? 0 : 4)
 
         if hasNotch {
-            // Wings sized to the free menu-bar space on each side.
+            // Grows left only and ends exactly at the notch's right edge, so the
+            // status icons on the right are never covered.
             let pill = PillPresentation.shared
             let notchMinX = NotchDetector.centerX(on: screen) - notchWidth / 2
             let x = notchMinX - shoulder - pill.leftWing
-            let width = pill.leftWing + notchWidth + pill.rightWing + shoulder * 2
+            let width = shoulder + pill.leftWing + notchWidth
             return NSRect(x: round(x), y: round(y), width: round(width), height: height)
         }
         let width: CGFloat = 280
@@ -888,39 +881,3 @@ enum MenuBarSpace {
     }
 }
 
-/// An invisible status item that sits next to the notch while the pill is
-/// showing, as wide as the pill's right wing. When the menu bar has room,
-/// macOS lays status items out side by side, so the other icons move over
-/// instead of being covered; removing it lets them slide back. (With a full
-/// menu bar macOS hides the overflow behind the notch, so nothing can move.)
-@MainActor
-final class MenuBarSpacer {
-    static let shared = MenuBarSpacer()
-    private var item: NSStatusItem?
-
-    func reserve(width: CGFloat) {
-        if let item {
-            if abs(item.length - width) > 0.5 { item.length = width }
-            return
-        }
-        let item = NSStatusBar.system.statusItem(withLength: width)
-        if let button = item.button {
-            button.image = nil
-            button.title = ""
-            button.isEnabled = false
-            button.setAccessibilityElement(false)
-        }
-        self.item = item
-        // Mac Notch's own icon usually sits right beside the notch; with a full
-        // menu bar there is no room to move it, so step it aside while the pill
-        // covers that spot. Its menu is also in the notch panel's Settings tab.
-        AppDelegate.current?.setStatusItemVisible(false)
-    }
-
-    func release() {
-        AppDelegate.current?.setStatusItemVisible(true)
-        guard let item else { return }
-        NSStatusBar.system.removeStatusItem(item)
-        self.item = nil
-    }
-}

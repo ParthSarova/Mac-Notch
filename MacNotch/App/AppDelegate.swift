@@ -7,9 +7,6 @@ import Combine
 import CoreText
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// SwiftUI's delegate adaptor means `NSApp.delegate` isn't this class, so
-    /// keep a direct reference for the few places that need it.
-    private(set) static weak var current: AppDelegate?
 
     // MARK: - Owned objects
     private var notchWindowController: NotchWindowController?
@@ -21,7 +18,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - applicationDidFinishLaunching
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Self.current = self
         // Prevent the app from showing a dock icon by default (can be toggled in settings)
         applyActivationPolicy()
         // Always start in Now Playing, regardless of the last tab used.
@@ -196,20 +192,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Status Bar
     private func setupStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        // macOS remembers a hidden status item; it is only hidden while the pill
-        // shows, so always start visible (e.g. if the app quit mid-pill).
+        // An earlier build hid this icon while the pill showed, and macOS
+        // remembers hidden items; make sure it's visible.
         statusItem?.isVisible = true
         if let button = statusItem?.button {
             button.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Mac Notch")
             button.action = #selector(statusItemClicked)
             button.target = self
         }
-    }
-
-    /// Hidden while the closed-notch pill covers the spot beside the notch.
-    func setStatusItemVisible(_ visible: Bool) {
-        guard let statusItem, statusItem.isVisible != visible else { return }
-        statusItem.isVisible = visible
     }
 
     @objc private func statusItemClicked() {
