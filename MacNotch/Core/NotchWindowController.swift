@@ -376,6 +376,9 @@ final class NowPlayingOverlayWindowController: NSWindowController {
                 let wasHidden = self.window?.isVisible != true || (self.window?.alphaValue ?? 0) < 0.99
                 if isFullScreen { self.endPeek(animated: false) }
                 PillPresentation.shared.isSlim = isFullScreen
+                // Full screen hides the menu bar, so balance at once; otherwise
+                // start left-only until the space beside the notch is measured.
+                PillPresentation.shared.isBalanced = isFullScreen
                 self.showActivity()
                 // Music just started while the notch is closed: introduce the song.
                 if wasHidden && musicPlaying && !isCallActive && !isFullScreen { self.peek() }
@@ -481,8 +484,14 @@ final class NowPlayingOverlayWindowController: NSWindowController {
                 }
                 let pill = PillPresentation.shared
                 let left = fit(space.left)
-                guard pill.leftWing != left else { return }
+                // Balanced when nothing is next to the notch: in full screen the
+                // menu bar is hidden; otherwise only when icons are measured to be
+                // far enough away (unknown without Accessibility, so stay left).
+                let rightNeeded = PillMetrics.balancedWingWidth + NotchMetrics.collapsedShoulder + PillMetrics.wingClearance
+                let balanced = pill.isSlim || (space.rightMeasured && space.right >= rightNeeded)
+                guard pill.leftWing != left || pill.isBalanced != balanced else { return }
                 pill.leftWing = left
+                pill.isBalanced = balanced
                 guard let panel = self.window, panel.isVisible, !self.showingIntro else { return }
                 panel.setFrame(
                     Self.activityFrame(
@@ -552,6 +561,7 @@ final class NowPlayingOverlayWindowController: NSWindowController {
         guard let panel = window else { return }
         let screen = NotchDetector.targetScreen()
         PillPresentation.shared.isSlim = FullScreenMonitor.shared.isFrontAppFullScreen
+        PillPresentation.shared.isBalanced = FullScreenMonitor.shared.isFrontAppFullScreen
         let frame = showingIntro
             ? Self.introFrame(screen: screen)
             : Self.activityFrame(screen: screen, slim: PillPresentation.shared.isSlim)
@@ -608,6 +618,12 @@ final class NowPlayingOverlayWindowController: NSWindowController {
             // status icons on the right are never covered.
             let pill = PillPresentation.shared
             let notchMinX = NotchDetector.centerX(on: screen) - notchWidth / 2
+            if pill.isBalanced {
+                let wing = PillMetrics.balancedWingWidth
+                let x = notchMinX - shoulder - wing
+                let width = (shoulder + wing) * 2 + notchWidth
+                return NSRect(x: round(x), y: round(y), width: round(width), height: height)
+            }
             let x = notchMinX - shoulder - pill.leftWing
             let width = shoulder + pill.leftWing + notchWidth
             return NSRect(x: round(x), y: round(y), width: round(width), height: height)
@@ -830,7 +846,7 @@ enum MenuBarSpace {
         }
     }
 
-    static func freeSpace(around geometry: NotchGeometry) -> (left: CGFloat, right: CGFloat) {
+    static func freeSpace(around geometry: NotchGeometry) -> (left: CGFloat, right: CGFloat, rightMeasured: Bool) {
         let unlimited: CGFloat = 1_000
         var left = unlimited
         var right = unlimited
@@ -844,19 +860,28 @@ enum MenuBarSpace {
             }
         }
 
-        // Only the front app's menus matter (status icons are moved by the
-        // spacer). Read through Accessibility when it's allowed.
-        if AXIsProcessTrusted(), let app = NSWorkspace.shared.frontmostApplication {
+        // Read the front app's menus and every app's status icons through
+        // Accessibility when it's allowed. Without it the right side is unknown.
+        guard AXIsProcessTrusted() else { return (left, right, false) }
+        for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
             let element = AXUIElementCreateApplication(app.processIdentifier)
-            AXUIElementSetMessagingTimeout(element, 0.2)
-            var menuBar: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBar) == .success,
-               let menuBar {
+            AXUIElementSetMessagingTimeout(element, 0.15)
+            var extras: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, "AXExtrasMenuBar" as CFString, &extras) == .success,
+               let extras {
                 // swiftlint:disable:next force_cast
-                itemFrames(of: menuBar as! AXUIElement).forEach(consider)
+                itemFrames(of: extras as! AXUIElement).forEach(consider)
+            }
+            if app.isActive {
+                var menuBar: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, kAXMenuBarAttribute as CFString, &menuBar) == .success,
+                   let menuBar {
+                    // swiftlint:disable:next force_cast
+                    itemFrames(of: menuBar as! AXUIElement).forEach(consider)
+                }
             }
         }
-        return (left, right)
+        return (left, right, true)
     }
 
     /// Frames (top-left global coordinates) of a menu bar's items.

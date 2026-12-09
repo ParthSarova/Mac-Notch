@@ -61,6 +61,10 @@ final class PillPresentation: ObservableObject {
     /// Width of the area left of the notch that holds the pill's content,
     /// shortened only if the front app's menus reach toward the notch.
     @Published var leftWing: CGFloat = PillMetrics.wingWidth
+    /// True when the area right of the notch is free (full screen, or no status
+    /// icons close by): content is then split either side of the notch.
+    /// False when icons pack up against the notch: everything stays left.
+    @Published var isBalanced = false
 }
 
 enum PillMetrics {
@@ -69,6 +73,8 @@ enum PillMetrics {
     /// space there), while app menus normally stop well short of it.
     static let wingWidth: CGFloat = 72
     static let minimumWingWidth: CGFloat = 54
+    /// Each side's width when the pill is balanced around the notch.
+    static let balancedWingWidth: CGFloat = 52
     /// Space kept between a wing and the nearest menu or icon.
     static let wingClearance: CGFloat = 4
     /// Extra height below the notch row (none: progress is drawn around the thumbnail).
@@ -141,8 +147,17 @@ struct NowPlayingActivityView: View {
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    if hasNotch {
-                        // Both items share the area left of the notch.
+                    if hasNotch && pill.isBalanced {
+                        // Room on both sides: one item either side of the notch.
+                        leftWing
+                            .frame(width: PillMetrics.balancedWingWidth - 10, alignment: .leading)
+                        Spacer(minLength: 0)
+                        Color.clear.frame(width: notchGap)
+                        Spacer(minLength: 0)
+                        rightWing
+                            .frame(width: PillMetrics.balancedWingWidth - 10, alignment: .trailing)
+                    } else if hasNotch {
+                        // Icons right of the notch: both items share the left side.
                         HStack(spacing: 8) {
                             leftWing
                             Spacer(minLength: 4)
@@ -162,13 +177,13 @@ struct NowPlayingActivityView: View {
                 if peeking {
                     peekContent
                         .padding(.top, 4)
-                        .padding(.trailing, hasNotch ? 14 : 0)
+                        .padding(.trailing, hasNotch && !pill.isBalanced ? 14 : 0)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 Spacer(minLength: 0)
             }
             .padding(.leading, inset)
-            .padding(.trailing, hasNotch ? 0 : inset)
+            .padding(.trailing, hasNotch && !pill.isBalanced ? 0 : inset)
 
         }
         .frame(width: size.width, height: size.height)
